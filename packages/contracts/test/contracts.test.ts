@@ -599,6 +599,31 @@ describe("host contract validation", () => {
 
   it("validates orchestrator tool proxy messages", () => {
     expect(
+      isHostCommand({
+        protocolVersion: IPC_PROTOCOL_VERSION,
+        type: "host.start",
+        requestId: "request-start",
+        cwd: "/tmp/project",
+        orchestratorTools: [
+          {
+            name: "zeno_plan_propose",
+            label: "Propose plan",
+            description: "Propose a plan",
+            parameters: { type: "object", properties: {} },
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      isHostCommand({
+        protocolVersion: IPC_PROTOCOL_VERSION,
+        type: "host.start",
+        requestId: "request-start-bad",
+        cwd: "/tmp/project",
+        orchestratorTools: [{ name: "x", label: "x", description: "x", parameters: "nope" }],
+      }),
+    ).toBe(false);
+    expect(
       isHostEvent({
         protocolVersion: IPC_PROTOCOL_VERSION,
         type: "orchestrator.toolRequest",

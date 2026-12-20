@@ -367,6 +367,13 @@ export class OrchestratorStore {
     return row ? toPlan(row) : undefined;
   }
 
+  listPlans(): TaskPlan[] {
+    const rows = this.db
+      .prepare("SELECT * FROM task_plans ORDER BY created_at, id")
+      .all() as unknown as PlanRow[];
+    return rows.map(toPlan);
+  }
+
   transitionPlan(id: string, to: PlanStatus, options: { approvedBy?: string } = {}): TaskPlan {
     this.database.transaction(() => {
       const row = this.db.prepare("SELECT * FROM task_plans WHERE id = ?").get(id) as
@@ -391,54 +398,82 @@ export class OrchestratorStore {
   }
 
   createTask(input: CreateTaskInput): Task {
-    const dependsOn = [...new Set(input.dependsOn ?? [])];
     this.database.transaction(() => {
-      for (const dep of dependsOn) {
-        if (dep === input.id) {
-          throw new OrchestratorStoreError(`Task ${input.id} cannot depend on itself`);
-        }
-        const depRow = this.db.prepare("SELECT plan_id FROM tasks WHERE id = ?").get(dep) as
-          | { plan_id: string }
-          | undefined;
-        if (!depRow || depRow.plan_id !== input.planId) {
-          throw new OrchestratorStoreError(
-            `Task ${input.id} depends on unknown task "${dep}" in plan ${input.planId}`,
-          );
-        }
-      }
-      const ts = this.now();
-      this.db
-        .prepare(
-          `INSERT INTO tasks (
-            id, plan_id, project_id, title, description, acceptance_criteria_json, priority,
-            estimated_complexity, required_capabilities_json, suggested_agent_role,
-            workspace_requirements, file_scopes_json, status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-        )
-        .run(
-          input.id,
-          input.planId,
-          input.projectId,
-          input.title,
-          input.description,
-          JSON.stringify(input.acceptanceCriteria),
-          input.priority,
-          input.estimatedComplexity,
-          JSON.stringify(input.requiredCapabilities),
-          input.suggestedAgentRole ?? null,
-          input.workspaceRequirements ?? null,
-          input.fileScopes !== undefined ? JSON.stringify(input.fileScopes) : null,
-          ts,
-          ts,
-        );
-      const insertDep = this.db.prepare(
-        "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
-      );
-      for (const dep of dependsOn) {
-        insertDep.run(input.id, dep);
-      }
+      this.insertTaskRow(input, this.now());
     });
     return this.getTask(input.id)!;
+  }
+
+  /**
+   * Persist a plan and all its tasks/dependencies in one transaction, so a
+   * partially created plan can never be observed or approved.
+   */
+  createPlanWithTasks(
+    input: { id: string; projectId: string; goal: string },
+    tasks: ReadonlyArray<Omit<CreateTaskInput, "planId" | "projectId">>,
+  ): { plan: TaskPlan; tasks: Task[] } {
+    const ts = this.now();
+    this.database.transaction(() => {
+      this.db
+        .prepare(
+          "INSERT INTO task_plans (id, project_id, goal, status, created_at) VALUES (?, ?, ?, 'draft', ?)",
+        )
+        .run(input.id, input.projectId, input.goal, ts);
+      for (const task of tasks) {
+        this.insertTaskRow({ ...task, planId: input.id, projectId: input.projectId }, ts);
+      }
+    });
+    return {
+      plan: this.getPlan(input.id)!,
+      tasks: this.listTasks(input.id),
+    };
+  }
+
+  private insertTaskRow(input: CreateTaskInput, ts: string): void {
+    const dependsOn = [...new Set(input.dependsOn ?? [])];
+    for (const dep of dependsOn) {
+      if (dep === input.id) {
+        throw new OrchestratorStoreError(`Task ${input.id} cannot depend on itself`);
+      }
+      const depRow = this.db.prepare("SELECT plan_id FROM tasks WHERE id = ?").get(dep) as
+        | { plan_id: string }
+        | undefined;
+      if (!depRow || depRow.plan_id !== input.planId) {
+        throw new OrchestratorStoreError(
+          `Task ${input.id} depends on unknown task "${dep}" in plan ${input.planId}`,
+        );
+      }
+    }
+    this.db
+      .prepare(
+        `INSERT INTO tasks (
+          id, plan_id, project_id, title, description, acceptance_criteria_json, priority,
+          estimated_complexity, required_capabilities_json, suggested_agent_role,
+          workspace_requirements, file_scopes_json, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      )
+      .run(
+        input.id,
+        input.planId,
+        input.projectId,
+        input.title,
+        input.description,
+        JSON.stringify(input.acceptanceCriteria),
+        input.priority,
+        input.estimatedComplexity,
+        JSON.stringify(input.requiredCapabilities),
+        input.suggestedAgentRole ?? null,
+        input.workspaceRequirements ?? null,
+        input.fileScopes !== undefined ? JSON.stringify(input.fileScopes) : null,
+        ts,
+        ts,
+      );
+    const insertDep = this.db.prepare(
+      "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
+    );
+    for (const dep of dependsOn) {
+      insertDep.run(input.id, dep);
+    }
   }
 
   getTask(id: string): Task | undefined {

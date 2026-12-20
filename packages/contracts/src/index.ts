@@ -2,6 +2,8 @@ export const IPC_PROTOCOL_VERSION = 2 as const;
 
 export * from "./orchestrator.ts";
 
+import type { OrchestratorToolDescriptor } from "./orchestrator.ts";
+
 export interface ResourceCounts {
   extensions: number;
   skills: number;
@@ -798,6 +800,12 @@ export type HostCommand =
       /** Open most recent session for cwd when no sessionFile is given. */
       resumeRecent?: boolean;
       projectTrusted?: boolean;
+      /**
+       * Main-owned orchestrator tools to expose to this session via pi custom
+       * tools. Calls round-trip through `orchestrator.toolRequest` /
+       * `orchestrator.toolResult`.
+       */
+      orchestratorTools?: OrchestratorToolDescriptor[];
     }
   | {
       protocolVersion: typeof IPC_PROTOCOL_VERSION;
@@ -1918,6 +1926,8 @@ export interface ZenoDesktopApi {
       sessionFile?: string;
       resumeRecent?: boolean;
       force?: boolean;
+      /** `"manager"` exposes main-owned orchestrator tools to this session. */
+      role?: "manager";
     }): Promise<HostSnapshot>;
     stop(): Promise<void>;
     snapshot(): Promise<HostSnapshot>;
@@ -2323,6 +2333,19 @@ function isStringArray(value: unknown): value is string[] {
 
 function isModelSelector(value: unknown): boolean {
   return isRecord(value) && typeof value.provider === "string" && typeof value.id === "string";
+}
+
+function isOrchestratorToolDescriptor(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    value.name.length > 0 &&
+    typeof value.label === "string" &&
+    typeof value.description === "string" &&
+    isRecord(value.parameters) &&
+    (value.promptSnippet === undefined || typeof value.promptSnippet === "string") &&
+    (value.promptGuidelines === undefined || isStringArray(value.promptGuidelines))
+  );
 }
 
 function isExtensionUiMethod(value: unknown): value is ExtensionUiMethod {
@@ -2787,7 +2810,10 @@ export function isHostCommand(value: unknown): value is HostCommand {
       (value.persistSession === undefined || typeof value.persistSession === "boolean") &&
       (value.sessionFile === undefined || typeof value.sessionFile === "string") &&
       (value.resumeRecent === undefined || typeof value.resumeRecent === "boolean") &&
-      (value.projectTrusted === undefined || typeof value.projectTrusted === "boolean")
+      (value.projectTrusted === undefined || typeof value.projectTrusted === "boolean") &&
+      (value.orchestratorTools === undefined ||
+        (Array.isArray(value.orchestratorTools) &&
+          value.orchestratorTools.every(isOrchestratorToolDescriptor)))
     );
   }
   if (value.type === "agent.prompt") {

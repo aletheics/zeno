@@ -201,3 +201,17 @@ export interface QualityGateResult {
   outputExcerpt: string;
   durationMs: number;
 }
+
+/**
+ * Descriptor for a main-owned orchestrator tool exposed to a Manager/Planner
+ * pi session. `parameters` is a JSON Schema (TypeBox-shaped) sent to the host so
+ * pi can validate model tool calls before they cross the IPC bridge.
+ */
+export interface OrchestratorToolDescriptor {
+  name: string;
+  label: string;
+  description: string;
+  promptSnippet?: string;
+  promptGuidelines?: string[];
+  parameters: Record<string, unknown>;
+}

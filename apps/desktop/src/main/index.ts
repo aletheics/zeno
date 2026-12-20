@@ -86,6 +86,13 @@ import {
 } from "./host-spawn.ts";
 import { showSingleFlightOpenDialog } from "./ipc/single-flight-dialog.ts";
 import { assertTrustedIpcSender, isTrustedIpcSender } from "./ipc/sender-trust.ts";
+import { openOrchestratorDatabase, type OrchestratorDatabase } from "./orchestrator/db/database.ts";
+import {
+  MANAGER_ORCHESTRATOR_TOOLS,
+  createOrchestratorToolHandler,
+} from "./orchestrator/manager-tools.ts";
+import { Orchestrator } from "./orchestrator/orchestrator.ts";
+import { OrchestratorStore } from "./orchestrator/store.ts";
 import { createAutoUpdateController, type AutoUpdateController } from "./auto-update.ts";
 import {
   ensureExtractedPiCli,
@@ -2328,6 +2335,39 @@ function pendingHasPrompt(pending: Map<string, PendingWaiter>): boolean {
 /** Auto-installed so every user has MCP. pi's own MCP is built-in but unreachable from the SDK — earendil-works/pi#10337. */
 const BUILTIN_PACKAGES = ["npm:pi-mcp-adapter"];
 
+let orchestratorDb: OrchestratorDatabase | undefined;
+let orchestratorService: Orchestrator | undefined;
+let orchestratorToolHandler: ((toolName: string, args: unknown) => Promise<unknown>) | undefined;
+
+/** Lazily open the orchestrator database (userData) on first use. */
+function getOrchestrator(): Orchestrator {
+  if (!orchestratorService) {
+    orchestratorDb = openOrchestratorDatabase(
+      join(app.getPath("userData"), "zeno-orchestrator.db"),
+    );
+    orchestratorService = new Orchestrator(new OrchestratorStore(orchestratorDb));
+  }
+  return orchestratorService;
+}
+
+function handleOrchestratorTool(toolName: string, args: unknown): Promise<unknown> {
+  if (!orchestratorToolHandler) {
+    orchestratorToolHandler = createOrchestratorToolHandler(getOrchestrator());
+  }
+  return orchestratorToolHandler(toolName, args);
+}
+
+function closeOrchestratorDatabase(): void {
+  try {
+    orchestratorDb?.close();
+  } catch {
+    // already closed
+  }
+  orchestratorDb = undefined;
+  orchestratorService = undefined;
+  orchestratorToolHandler = undefined;
+}
+
 class HostSupervisor {
   #host: ActiveHost | undefined;
   #snapshot: HostSnapshot | undefined;
@@ -2367,7 +2407,16 @@ class HostSupervisor {
     return run;
   }
 
-  constructor(private readonly window: BrowserWindow) {
+  #role: "manager" | undefined;
+  private readonly onOrchestratorTool:
+    | ((toolName: string, args: unknown) => Promise<unknown>)
+    | undefined;
+
+  constructor(
+    private readonly window: BrowserWindow,
+    options?: { onOrchestratorTool?: (toolName: string, args: unknown) => Promise<unknown> },
+  ) {
+    this.onOrchestratorTool = options?.onOrchestratorTool;
     const prefs = loadDesktopPrefs();
     // Env fixture wins for isolated/e2e. Otherwise restore last durable workspace
     // (loadDesktopPrefs already falls back to first recent real project).
@@ -2679,6 +2728,7 @@ class HostSupervisor {
     sessionFile?: string;
     resumeRecent?: boolean;
     force?: boolean;
+    role?: "manager";
   }): Promise<HostSnapshot> {
     return this.#exclusive(() => this.#startExclusive(options));
   }
@@ -2688,7 +2738,9 @@ class HostSupervisor {
     sessionFile?: string;
     resumeRecent?: boolean;
     force?: boolean;
+    role?: "manager";
   }): Promise<HostSnapshot> {
+    if (options?.role !== undefined) this.#role = options.role;
     if (options?.cwd) {
       this.#workspaceCwd = options.cwd;
       this.#requireExplicitWorkspace = false;
@@ -2932,6 +2984,9 @@ class HostSupervisor {
     // Persist sessions like the CLI unless explicitly disabled.
     else if (process.env.ZENO_PERSIST_SESSION !== "0") command.persistSession = true;
     if (this.#resumeRecent && !this.#sessionFile) command.resumeRecent = true;
+    if (this.#role === "manager") {
+      command.orchestratorTools = MANAGER_ORCHESTRATOR_TOOLS.map((tool) => ({ ...tool }));
+    }
 
     const event = await this.#request(command);
     if (event.type !== "host.ready")
@@ -4074,6 +4129,12 @@ class HostSupervisor {
 
       if (message.type === "host.hello") host.hello.resolve();
 
+      if (message.type === "orchestrator.toolRequest") {
+        this.#count("orchestrator.toolRequest");
+        void this.#respondToOrchestratorTool(host, message);
+        return;
+      }
+
       if (isForeground) {
         if (message.type === "host.ready" || message.type === "runtime.snapshot") {
           this.#acceptSnapshot(message.snapshot);
@@ -4238,6 +4299,37 @@ class HostSupervisor {
       };
       if (runtimeId) crashed.runtimeId = runtimeId;
       this.#emit(crashed);
+    }
+  }
+
+  async #respondToOrchestratorTool(
+    host: ActiveHost,
+    message: Extract<HostEvent, { type: "orchestrator.toolRequest" }>,
+  ): Promise<void> {
+    let ok = true;
+    let value: unknown;
+    let errorMessage: string | undefined;
+    try {
+      if (!this.onOrchestratorTool) {
+        throw new Error("Orchestrator tool handler is not configured");
+      }
+      value = await this.onOrchestratorTool(message.toolName, message.args);
+    } catch (error) {
+      ok = false;
+      errorMessage = error instanceof Error ? error.message : String(error);
+    }
+    if (host.ignoreMessages) return;
+    try {
+      host.child.postMessage({
+        protocolVersion: IPC_PROTOCOL_VERSION,
+        type: "orchestrator.toolResult",
+        requestId: randomUUID(),
+        toolRequestId: message.toolRequestId,
+        ok,
+        ...(ok ? { value } : { error: errorMessage ?? "Orchestrator tool failed" }),
+      } satisfies HostCommand);
+    } catch {
+      // Host exited while the tool was running.
     }
   }
 
@@ -4608,7 +4700,7 @@ async function createWindow(): Promise<void> {
     if (petWindow && !petWindow.isDestroyed()) petWindow.destroy();
     petWindow = undefined;
   });
-  supervisor = new HostSupervisor(mainWindow);
+  supervisor = new HostSupervisor(mainWindow, { onOrchestratorTool: handleOrchestratorTool });
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   if (devServerUrl) {
     await mainWindow.loadURL(devServerUrl);
@@ -5096,8 +5188,15 @@ void app
 
     handleIpc(
       "zeno:host:start",
-      (_event, options?: { cwd?: string; sessionFile?: string; resumeRecent?: boolean }) =>
-        supervisor?.start(options),
+      (
+        _event,
+        options?: {
+          cwd?: string;
+          sessionFile?: string;
+          resumeRecent?: boolean;
+          role?: "manager";
+        },
+      ) => supervisor?.start(options),
     );
     handleIpc("zeno:host:snapshot", () => supervisor?.snapshot());
     handleIpc("zeno:host:stop", () => {
@@ -5737,6 +5836,10 @@ void app
     console.error("Zeno failed to initialize", error);
     app.exit(1);
   });
+
+app.on("will-quit", () => {
+  closeOrchestratorDatabase();
+});
 
 app.on("before-quit", (event) => {
   autoUpdate?.dispose();

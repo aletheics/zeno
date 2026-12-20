@@ -37,6 +37,8 @@ export interface TaskPlanDraft {
 
 export interface PlanValidationIssue {
   code:
+    | "invalid_shape"
+    | "invalid_task"
     | "empty_goal"
     | "empty_tasks"
     | "empty_task_id"
@@ -63,6 +65,10 @@ export interface PlanValidationResult {
   normalized?: TaskPlanDraft;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** Repo-relative path with forward slashes, no absolute root and no `..` escape. */
 export function normalizeFileScope(raw: string): string | null {
   const unified = raw.trim().replace(/\\/g, "/");
@@ -74,13 +80,7 @@ export function normalizeFileScope(raw: string): string | null {
   return parts.join("/");
 }
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
 function detectCycle(edges: Map<string, string[]>): string[][] {
-  // Returns one concrete cycle (as a list of task ids) per strongly connected region; enough
-  // to report every cyclic group without enumerating all cycles.
   const cycles: string[][] = [];
   const state = new Map<string, 0 | 1 | 2>();
   const stack: string[] = [];
@@ -128,36 +128,56 @@ function reachableDependencies(taskId: string, depsById: Map<string, string[]>):
 }
 
 /**
- * Validate a Planner-produced plan before it can be shown/approved/executed:
- * dependencies exist, no cycles, every task has acceptance criteria, file
- * scopes are safe repo-relative paths, and tasks declared to touch the same
- * files are ordered by a dependency so they cannot run in parallel.
+ * Validate a Planner-produced plan (from model tool args or UI input) before it
+ * can be shown/approved/executed: shape, dependencies exist, no cycles, every
+ * task has acceptance criteria, file scopes are safe repo-relative paths, and
+ * tasks declared to touch the same files are ordered by a dependency so they
+ * cannot run in parallel. Accepts `unknown` because callers are untrusted.
  */
-export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
+export function validateTaskPlan(input: unknown): PlanValidationResult {
+  if (!isRecord(input)) {
+    return {
+      ok: false,
+      errors: [{ code: "invalid_shape", message: "Plan must be an object with goal and tasks" }],
+    };
+  }
   const errors: PlanValidationIssue[] = [];
-  const goal = typeof draft.goal === "string" ? draft.goal.trim() : "";
+  const goal = typeof input.goal === "string" ? input.goal.trim() : "";
   if (!goal) {
     errors.push({ code: "empty_goal", message: "Plan goal must not be empty" });
   }
-  const rawTasks = Array.isArray(draft.tasks) ? draft.tasks : [];
+  const rawTasks = Array.isArray(input.tasks) ? input.tasks : [];
   if (rawTasks.length === 0) {
     errors.push({ code: "empty_tasks", message: "Plan must contain at least one task" });
     return { ok: false, errors };
   }
 
-  const ids = new Map<string, TaskPlanDraftTask>();
+  const parsedTasks: Array<{ raw: Record<string, unknown>; id: string }> = [];
+  const ids = new Set<string>();
   const duplicateIds = new Set<string>();
-  for (const task of rawTasks) {
-    const id = typeof task.id === "string" ? task.id.trim() : "";
+  for (let index = 0; index < rawTasks.length; index += 1) {
+    const raw = rawTasks[index];
+    if (!isRecord(raw)) {
+      errors.push({
+        code: "invalid_task",
+        message: `Task at index ${index} must be an object`,
+      });
+      continue;
+    }
+    const id = typeof raw.id === "string" ? raw.id.trim() : "";
     if (!id) {
-      errors.push({ code: "empty_task_id", message: "Every task needs a non-empty id" });
+      errors.push({
+        code: "empty_task_id",
+        message: `Task at index ${index} needs a non-empty id`,
+      });
       continue;
     }
     if (ids.has(id) || duplicateIds.has(id)) {
       duplicateIds.add(id);
       continue;
     }
-    ids.set(id, task);
+    ids.add(id);
+    parsedTasks.push({ raw, id });
   }
   for (const id of duplicateIds) {
     errors.push({
@@ -174,10 +194,9 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
   const depsById = new Map<string, string[]>();
   const scopesById = new Map<string, string[]>();
 
-  for (const task of rawTasks) {
-    const id = task.id.trim();
-    const title = typeof task.title === "string" ? task.title.trim() : "";
-    const description = typeof task.description === "string" ? task.description.trim() : "";
+  for (const { raw, id } of parsedTasks) {
+    const title = typeof raw.title === "string" ? raw.title.trim() : "";
+    const description = typeof raw.description === "string" ? raw.description.trim() : "";
     if (!title) {
       errors.push({ code: "empty_title", message: `Task "${id}" needs a title`, taskId: id });
     }
@@ -188,43 +207,49 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
         taskId: id,
       });
     }
-    if (!Array.isArray(task.acceptanceCriteria)) {
+
+    if (!Array.isArray(raw.acceptanceCriteria)) {
       errors.push({
         code: "missing_acceptance_criteria",
         message: `Task "${id}" needs acceptance criteria`,
         taskId: id,
       });
     }
-
-    const acceptanceCriteria = Array.isArray(task.acceptanceCriteria)
-      ? task.acceptanceCriteria
+    const acceptanceCriteria = Array.isArray(raw.acceptanceCriteria)
+      ? raw.acceptanceCriteria
           .filter((item): item is string => typeof item === "string")
           .map((item) => item.trim())
           .filter(Boolean)
       : [];
-    if (Array.isArray(task.acceptanceCriteria) && acceptanceCriteria.length === 0) {
+    if (Array.isArray(raw.acceptanceCriteria) && acceptanceCriteria.length === 0) {
       errors.push({
         code: "missing_acceptance_criteria",
         message: `Task "${id}" needs at least one acceptance criterion`,
         taskId: id,
       });
     }
-    if (!PRIORITIES.has(task.priority)) {
+
+    const priority = raw.priority;
+    if (typeof priority !== "string" || !PRIORITIES.has(priority)) {
       errors.push({
         code: "invalid_priority",
-        message: `Task "${id}" has invalid priority "${String(task.priority)}"`,
+        message: `Task "${id}" has invalid priority "${String(priority)}"`,
         taskId: id,
       });
     }
-    if (task.suggestedAgentRole !== undefined && !AGENT_ROLES.has(task.suggestedAgentRole)) {
+    if (
+      raw.suggestedAgentRole !== undefined &&
+      (typeof raw.suggestedAgentRole !== "string" || !AGENT_ROLES.has(raw.suggestedAgentRole))
+    ) {
       errors.push({
         code: "invalid_agent_role",
-        message: `Task "${id}" has unknown role "${String(task.suggestedAgentRole)}"`,
+        message: `Task "${id}" has unknown role "${JSON.stringify(raw.suggestedAgentRole)}"`,
         taskId: id,
       });
     }
+
     const complexity =
-      typeof task.estimatedComplexity === "string" ? task.estimatedComplexity.trim() : "";
+      typeof raw.estimatedComplexity === "string" ? raw.estimatedComplexity.trim() : "";
     if (!complexity) {
       errors.push({
         code: "empty_complexity",
@@ -232,16 +257,46 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
         taskId: id,
       });
     }
-    if (!isStringArray(task.requiredCapabilities)) {
+
+    const capabilitiesOk =
+      raw.requiredCapabilities === undefined ||
+      (Array.isArray(raw.requiredCapabilities) &&
+        raw.requiredCapabilities.every((item) => typeof item === "string"));
+    if (!capabilitiesOk) {
       errors.push({
         code: "invalid_capabilities",
         message: `Task "${id}" has invalid required capabilities`,
         taskId: id,
       });
     }
+    const requiredCapabilities = Array.isArray(raw.requiredCapabilities)
+      ? [
+          ...new Set(
+            raw.requiredCapabilities
+              .filter((item): item is string => typeof item === "string")
+              .map((cap) => cap.trim())
+              .filter(Boolean),
+          ),
+        ]
+      : [];
 
-    const dependsOn = Array.isArray(task.dependsOn)
-      ? [...new Set(task.dependsOn.map((dep) => (typeof dep === "string" ? dep.trim() : "")))]
+    const rawDeps = raw.dependsOn === undefined ? [] : raw.dependsOn;
+    const depsShapeOk = Array.isArray(rawDeps) && rawDeps.every((item) => typeof item === "string");
+    if (!depsShapeOk) {
+      errors.push({
+        code: "unknown_dependency",
+        message: `Task "${id}" has an invalid dependency list`,
+        taskId: id,
+      });
+    }
+    const dependsOn = Array.isArray(rawDeps)
+      ? [
+          ...new Set(
+            rawDeps
+              .filter((item): item is string => typeof item === "string")
+              .map((dep) => dep.trim()),
+          ),
+        ]
       : [];
     if (dependsOn.includes("")) {
       errors.push({
@@ -272,15 +327,15 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
     );
 
     const fileScopes: string[] = [];
-    if (task.fileScopes !== undefined) {
-      if (!Array.isArray(task.fileScopes)) {
+    if (raw.fileScopes !== undefined) {
+      if (!Array.isArray(raw.fileScopes)) {
         errors.push({
           code: "invalid_file_scope",
           message: `Task "${id}" has invalid file scopes`,
           taskId: id,
         });
       } else {
-        for (const rawScope of task.fileScopes) {
+        for (const rawScope of raw.fileScopes) {
           if (typeof rawScope !== "string") {
             errors.push({
               code: "invalid_file_scope",
@@ -309,20 +364,20 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
       title,
       description,
       acceptanceCriteria: [...new Set(acceptanceCriteria)],
-      priority: task.priority,
+      priority: (typeof priority === "string" && PRIORITIES.has(priority)
+        ? priority
+        : "medium") as TaskPriority,
       estimatedComplexity: complexity,
-      requiredCapabilities: isStringArray(task.requiredCapabilities)
-        ? [...new Set(task.requiredCapabilities.map((cap) => cap.trim()).filter(Boolean))]
-        : [],
+      requiredCapabilities,
       dependsOn,
     };
-    if (task.suggestedAgentRole !== undefined) {
-      normalized.suggestedAgentRole = task.suggestedAgentRole;
+    if (typeof raw.suggestedAgentRole === "string" && AGENT_ROLES.has(raw.suggestedAgentRole)) {
+      normalized.suggestedAgentRole = raw.suggestedAgentRole as AgentRole;
     }
-    if (task.workspaceRequirements !== undefined) {
-      normalized.workspaceRequirements = task.workspaceRequirements.trim();
+    if (typeof raw.workspaceRequirements === "string") {
+      normalized.workspaceRequirements = raw.workspaceRequirements.trim();
     }
-    if (task.fileScopes !== undefined) {
+    if (raw.fileScopes !== undefined) {
       normalized.fileScopes = fileScopes;
     }
     normalizedTasks.push(normalized);
@@ -339,7 +394,7 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
 
   if (cycles.length === 0) {
     const ancestors = new Map<string, Set<string>>();
-    for (const id of ids.keys()) {
+    for (const id of ids) {
       ancestors.set(id, reachableDependencies(id, depsById));
     }
     const orderedIds = normalizedTasks.map((task) => task.id);
@@ -350,8 +405,7 @@ export function validateTaskPlan(draft: TaskPlanDraft): PlanValidationResult {
         const aScopes = scopesById.get(a) ?? [];
         const bScopes = scopesById.get(b) ?? [];
         if (aScopes.length === 0 || bScopes.length === 0) continue;
-        const ordered = ancestors.get(a)?.has(b) || ancestors.get(b)?.has(a);
-        if (ordered) continue;
+        if (ancestors.get(a)?.has(b) || ancestors.get(b)?.has(a)) continue;
         const overlap = aScopes.filter((scope) => bScopes.includes(scope));
         if (overlap.length > 0) {
           errors.push({

@@ -73,6 +73,27 @@ describe("validateTaskPlan", () => {
     expect(cycleError?.message).toContain("b");
   });
 
+  it("handles untrusted non-object input without throwing", () => {
+    expect(validateTaskPlan(null).errors[0]?.code).toBe("invalid_shape");
+    expect(validateTaskPlan("plan").errors[0]?.code).toBe("invalid_shape");
+    expect(validateTaskPlan({ goal: "x", tasks: [42] }).errors[0]?.code).toBe("invalid_task");
+    expect(
+      validateTaskPlan({ goal: "x", tasks: [{ ...task("a"), priority: "sky-high" }] }).errors.map(
+        (error) => error.code,
+      ),
+    ).toContain("invalid_priority");
+    expect(
+      validateTaskPlan({ goal: "x", tasks: [{ ...task("a"), dependsOn: "b" }] }).errors.map(
+        (error) => error.code,
+      ),
+    ).toContain("unknown_dependency");
+    expect(
+      validateTaskPlan({ goal: "x", tasks: [{ ...task("a"), fileScopes: [123] }] }).errors.map(
+        (error) => error.code,
+      ),
+    ).toContain("invalid_file_scope");
+  });
+
   it("rejects unsafe file scopes", () => {
     expect(normalizeFileScope("../etc/passwd")).toBeNull();
     expect(normalizeFileScope("/abs/path.ts")).toBeNull();
