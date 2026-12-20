@@ -33,6 +33,7 @@ import { HomePage } from "./components/orchestrator/HomePage.tsx";
 import { ReviewsPage } from "./components/orchestrator/ReviewsPage.tsx";
 import { TasksPage } from "./components/orchestrator/TasksPage.tsx";
 import { WorkspacePage } from "./components/orchestrator/WorkspacePage.tsx";
+import { useOrchestratorStore } from "./store/orchestrator-store.ts";
 import { unwrapRemoteIpcError } from "../shared/ipc-error.ts";
 import { ExtensionUiChrome } from "./components/ExtensionUiChrome.tsx";
 import { ExtensionUiHost } from "./components/ExtensionUiHost.tsx";
@@ -203,6 +204,14 @@ function App() {
     if (loadNotificationPrefs().enabled) {
       void requestMacNotificationPermission();
     }
+  }, []);
+
+  useEffect(() => {
+    const orchestrator = window.zeno?.orchestrator;
+    if (!orchestrator?.onChanged) return;
+    return orchestrator.onChanged(() => {
+      void useOrchestratorStore.getState().refresh();
+    });
   }, []);
 
   const status = useShellStore((s) => s.status);

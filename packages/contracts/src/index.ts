@@ -1965,6 +1965,8 @@ export interface ZenoDesktopApi {
     decideApproval(id: string, status: "approved" | "rejected" | "expired"): Promise<Approval>;
     listAgents(): Promise<Agent[]>;
     listReviews(): Promise<Review[]>;
+    /** Fired by main whenever a plan/task/run state changes (worker settle, tick, approval). */
+    onChanged(listener: () => void): () => void;
   };
   workspace: {
     getCwd(): Promise<string | undefined>;

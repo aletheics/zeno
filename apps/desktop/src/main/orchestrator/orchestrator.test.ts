@@ -139,4 +139,72 @@ describe("Orchestrator", () => {
     expect(store.getApproval(planApprovalId(plan.id))?.status).toBe("rejected");
     await expect(orchestrator.approvePlan(plan.id)).rejects.toThrow(OrchestratorError);
   });
+
+  it("dispatches selected ready tasks through the dispatcher and fails tasks whose dispatch throws", async () => {
+    const { store, orchestrator } = createHarness();
+    const started: string[] = [];
+    orchestrator.setDispatcher({
+      startTask: async (task) => {
+        started.push(task.id);
+        if (task.id === "bad") throw new Error("worktree failed");
+      },
+    });
+    const { plan } = await orchestrator.proposePlan("p1", {
+      goal: "Dispatch",
+      tasks: [task("good"), task("bad")],
+    });
+    await orchestrator.approvePlan(plan.id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(started.sort()).toEqual(["bad", "good"]);
+    expect(store.getTask("good")?.status).toBe("running");
+    expect(store.getTask("bad")?.status).toBe("failed");
+  });
+
+  it("delegates cancellation of running tasks to the dispatcher and recovers active runs on restart", async () => {
+    const { store, orchestrator } = createHarness();
+    const cancelled: string[] = [];
+    orchestrator.setDispatcher({
+      startTask: async () => {},
+      cancelTask: async (taskId) => {
+        cancelled.push(taskId);
+        store.transitionTask(taskId, "cancelled");
+      },
+    });
+    const { plan } = await orchestrator.proposePlan("p1", {
+      goal: "Cancel dispatch",
+      tasks: [task("a")],
+    });
+    await orchestrator.approvePlan(plan.id);
+    expect(store.getTask("a")?.status).toBe("running");
+    await expect(orchestrator.cancelTask("a")).resolves.toMatchObject({ status: "cancelled" });
+    expect(cancelled).toEqual(["a"]);
+
+    // Restart recovery marks an active run interrupted and its task failed.
+    store.createAgent({ id: "dev", role: "developer", name: "Dev" });
+    store.createSession({
+      id: "sess",
+      agentId: "dev",
+      piSessionFile: "s.jsonl",
+      cwd: "C:/repo",
+    });
+    const { plan: plan2 } = await orchestrator.proposePlan("p1", {
+      goal: "Recover",
+      tasks: [task("b")],
+    });
+    orchestrator.setDispatcher(undefined);
+    await orchestrator.approvePlan(plan2.id);
+    store.transitionTask("b", "running");
+    store.createRun({
+      id: "run-b",
+      taskId: "b",
+      agentId: "dev",
+      sessionId: "sess",
+      attempt: 1,
+      dispatchId: "dispatch-b",
+    });
+    store.transitionRun("run-b", "starting");
+    expect(orchestrator.recoverInterruptedRuns()).toBe(1);
+    expect(store.getRun("run-b")?.status).toBe("interrupted");
+    expect(store.getTask("b")?.status).toBe("failed");
+  });
 });

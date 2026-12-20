@@ -96,6 +96,7 @@ import {
 } from "./orchestrator/manager-tools.ts";
 import { Orchestrator } from "./orchestrator/orchestrator.ts";
 import { OrchestratorStore } from "./orchestrator/store.ts";
+import { WorkerManager } from "./orchestrator/worker-manager.ts";
 import { createAutoUpdateController, type AutoUpdateController } from "./auto-update.ts";
 import {
   ensureExtractedPiCli,
@@ -419,6 +420,7 @@ async function getPiTuiController(): Promise<PiTuiPtyController> {
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 const HOST_EVENT_CHANNEL = "zeno:host:event";
+const ORCHESTRATOR_CHANGED_CHANNEL = "zeno:orchestrator:changed";
 const PI_PROGRESS_CHANNEL = "zeno:pi:progress";
 const APP_UPDATE_CHANNEL = "zeno:app:update-status";
 const PET_PREFS_CHANNEL = "zeno:pet:prefs";
@@ -2342,6 +2344,17 @@ let orchestratorDb: OrchestratorDatabase | undefined;
 let orchestratorService: Orchestrator | undefined;
 let orchestratorToolHandler: ((toolName: string, args: unknown) => Promise<unknown>) | undefined;
 
+let orchestratorWorkerManager: WorkerManager | undefined;
+
+function broadcastOrchestratorChanged(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send(ORCHESTRATOR_CHANGED_CHANNEL);
+  } catch {
+    // window closing
+  }
+}
+
 /** Lazily open the orchestrator database (userData) on first use. */
 function getOrchestrator(): Orchestrator {
   if (!orchestratorService) {
@@ -2350,7 +2363,25 @@ function getOrchestrator(): Orchestrator {
     );
     const store = new OrchestratorStore(orchestratorDb);
     ensureDefaultAgents(store);
-    orchestratorService = new Orchestrator(store);
+    const orchestrator = new Orchestrator(store, {
+      onError: (error) => console.error("[orchestrator]", error),
+    });
+    const workerManager = new WorkerManager({
+      store,
+      worktreeRoot: (projectPath) =>
+        join(app.getPath("documents"), "Zeno", "worktrees", basename(projectPath)),
+      branchPrefix: "zeno/",
+      onChanged: broadcastOrchestratorChanged,
+      onError: (error) => console.error("[orchestrator]", error),
+      workerHostOptions: {
+        entryPath: resolveAgentHostEntry(currentDirectory),
+        env: sanitizeUtilityProcessEnv(processEnvironment()),
+      },
+    });
+    orchestrator.setDispatcher(workerManager);
+    orchestrator.recoverInterruptedRuns();
+    orchestratorWorkerManager = workerManager;
+    orchestratorService = orchestrator;
   }
   return orchestratorService;
 }
@@ -2363,6 +2394,7 @@ function handleOrchestratorTool(toolName: string, args: unknown): Promise<unknow
 }
 
 function closeOrchestratorDatabase(): void {
+  orchestratorWorkerManager?.disposeAll();
   try {
     orchestratorDb?.close();
   } catch {
@@ -2371,6 +2403,7 @@ function closeOrchestratorDatabase(): void {
   orchestratorDb = undefined;
   orchestratorService = undefined;
   orchestratorToolHandler = undefined;
+  orchestratorWorkerManager = undefined;
 }
 
 class HostSupervisor {

@@ -34,6 +34,17 @@ export interface TickResult {
 export interface OrchestratorOptions {
   maxConcurrency?: number;
   newId?: () => string;
+  onError?: (error: unknown) => void;
+}
+
+/**
+ * Executes a task that the scheduler moved to `running` (creates the workspace
+ * and worker in main). Kept as an interface so the pure orchestration logic can
+ * be tested without spawning processes.
+ */
+export interface OrchestratorDispatcher {
+  startTask(task: Task): Promise<void>;
+  cancelTask?(taskId: string): Promise<void>;
 }
 
 export function planApprovalId(planId: string): string {
@@ -48,6 +59,8 @@ export function planApprovalId(planId: string): string {
 export class Orchestrator {
   private readonly maxConcurrency: number;
   private readonly newId: () => string;
+  private readonly onError: (error: unknown) => void;
+  private dispatcher: OrchestratorDispatcher | undefined;
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -56,6 +69,33 @@ export class Orchestrator {
   ) {
     this.maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? 4));
     this.newId = options.newId ?? (() => randomUUID());
+    this.onError =
+      options.onError ??
+      ((error) => {
+        console.error("[orchestrator]", error);
+      });
+  }
+
+  setDispatcher(dispatcher: OrchestratorDispatcher | undefined): void {
+    this.dispatcher = dispatcher;
+  }
+
+  /** Mark runs/tasks left active by a previous app session as interrupted/failed. */
+  recoverInterruptedRuns(): number {
+    let recovered = 0;
+    for (const run of this.store.listActiveRuns()) {
+      try {
+        this.store.transitionRun(run.id, "interrupted", { exitReason: "app_restart" });
+        const task = this.store.getTask(run.taskId);
+        if (task?.status === "running") {
+          this.store.transitionTask(task.id, "failed");
+        }
+        recovered += 1;
+      } catch (error) {
+        this.onError(error);
+      }
+    }
+    return recovered;
   }
 
   #serialize<T>(fn: () => Promise<T>): Promise<T> {
@@ -244,6 +284,14 @@ export class Orchestrator {
       if (task.status === "completed" || task.status === "cancelled") {
         throw new OrchestratorError(`Task ${taskId} is already ${task.status}`);
       }
+      if (task.status === "running" && this.dispatcher?.cancelTask) {
+        await this.dispatcher.cancelTask(taskId);
+        const refreshed = this.store.getTask(taskId);
+        if (refreshed?.status === "cancelled") return refreshed;
+      }
+      const fresh = this.store.getTask(taskId);
+      if (!fresh) throw new OrchestratorError(`Unknown task: ${taskId}`);
+      if (fresh.status === "cancelled") return fresh;
       return this.store.transitionTask(taskId, "cancelled");
     });
   }
@@ -288,9 +336,32 @@ export class Orchestrator {
         }
       }
       for (const id of evaluation.start) {
-        if (this.store.getTask(id)?.status === "ready") ready.push(id);
+        const task = this.store.getTask(id);
+        if (task?.status !== "ready") continue;
+        ready.push(id);
+        if (!this.dispatcher) continue;
+        // Reserve the task by moving it to running before the async dispatch, so
+        // a concurrent tick cannot start it twice; a startup failure marks it failed.
+        const running = this.store.transitionTask(id, "running");
+        void this.dispatchStart(running);
       }
     }
     return { promoted, blocked, ready };
+  }
+
+  private async dispatchStart(task: Task): Promise<void> {
+    try {
+      await this.dispatcher?.startTask(task);
+    } catch (error) {
+      this.onError(error);
+      try {
+        const current = this.store.getTask(task.id);
+        if (current?.status === "running") {
+          this.store.transitionTask(task.id, "failed");
+        }
+      } catch (transitionError) {
+        this.onError(transitionError);
+      }
+    }
   }
 }

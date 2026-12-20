@@ -574,6 +574,13 @@ export class OrchestratorStore {
     };
   }
 
+  /** Bind the pi-owned session file once the host reports it (session id stays Zeno's). */
+  updateSessionFile(sessionId: string, piSessionFile: string): void {
+    this.db
+      .prepare("UPDATE agent_sessions SET pi_session_file = ?, last_resumed_at = ? WHERE id = ?")
+      .run(piSessionFile, this.now(), sessionId);
+  }
+
   createWorkspace(input: {
     id: string;
     projectId: string;
@@ -679,6 +686,11 @@ export class OrchestratorStore {
       status: RunStatus;
     }>;
     return rows.filter((row) => isActiveRunStatus(row.status)).length;
+  }
+
+  listActiveRuns(): AgentRun[] {
+    const rows = this.db.prepare("SELECT * FROM agent_runs").all() as unknown as RunRow[];
+    return rows.map(toRun).filter((run) => isActiveRunStatus(run.status));
   }
 
   transitionRun(

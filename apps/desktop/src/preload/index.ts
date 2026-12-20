@@ -181,6 +181,11 @@ const api: ZenoDesktopApi = {
       ipcRenderer.invoke("zeno:orchestrator:decide-approval", id, status),
     listAgents: () => ipcRenderer.invoke("zeno:orchestrator:list-agents"),
     listReviews: () => ipcRenderer.invoke("zeno:orchestrator:list-reviews"),
+    onChanged(listener) {
+      const handler = () => listener();
+      ipcRenderer.on("zeno:orchestrator:changed", handler);
+      return () => ipcRenderer.removeListener("zeno:orchestrator:changed", handler);
+    },
   },
   workspace: {
     getCwd: () => ipcRenderer.invoke("zeno:workspace:get-cwd"),
