@@ -166,6 +166,13 @@ export const ORCHESTRATOR_MIGRATIONS: readonly OrchestratorMigration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: "add_task_file_scopes",
+    sql: `
+      ALTER TABLE tasks ADD COLUMN file_scopes_json TEXT;
+    `,
+  },
 ];
 
 export const LATEST_ORCHESTRATOR_SCHEMA_VERSION = ORCHESTRATOR_MIGRATIONS.reduce(

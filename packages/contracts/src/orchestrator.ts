@@ -85,6 +85,8 @@ export interface Task {
   requiredCapabilities: string[];
   suggestedAgentRole?: AgentRole;
   workspaceRequirements?: string;
+  /** Declared repo-relative paths the task may modify; used for parallel-conflict validation. */
+  fileScopes?: string[];
   status: TaskStatus;
   dependsOn: string[];
   createdAt: string;

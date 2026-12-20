@@ -7,7 +7,7 @@ import {
   OrchestratorSchemaError,
   openOrchestratorDatabase,
 } from "./database.ts";
-import { LATEST_ORCHESTRATOR_SCHEMA_VERSION } from "./schema.ts";
+import { LATEST_ORCHESTRATOR_SCHEMA_VERSION, ORCHESTRATOR_MIGRATIONS } from "./schema.ts";
 
 const tempDirs: string[] = [];
 
@@ -115,6 +115,22 @@ describe("OrchestratorDatabase", () => {
     };
     expect(Number(rows.count)).toBe(LATEST_ORCHESTRATOR_SCHEMA_VERSION);
     second.close();
+  });
+
+  it("upgrades an existing v1 database to the latest schema", () => {
+    const path = tempDbPath();
+    const v1Migrations = ORCHESTRATOR_MIGRATIONS.filter((migration) => migration.version === 1);
+    const v1 = openOrchestratorDatabase(path, { migrations: v1Migrations });
+    expect(v1.schemaVersion).toBe(1);
+    v1.close();
+
+    const upgraded = openOrchestratorDatabase(path);
+    expect(upgraded.schemaVersion).toBe(LATEST_ORCHESTRATOR_SCHEMA_VERSION);
+    const columns = (
+      upgraded.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>
+    ).map((column) => column.name);
+    expect(columns).toContain("file_scopes_json");
+    upgraded.close();
   });
 
   it("refuses a database written by a newer schema version", () => {
