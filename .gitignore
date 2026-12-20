@@ -6,7 +6,6 @@
 
 # Dependencies and build output
 node_modules/
-references/
 dist/
 release/
 artifacts/

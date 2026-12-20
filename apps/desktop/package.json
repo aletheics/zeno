@@ -2,7 +2,7 @@
   "name": "@zeno/desktop",
   "version": "0.1.6",
   "private": true,
-  "description": "Your personal AI development team — Manager-driven multi-agent coding desktop app built on the pi coding agent",
+  "description": "Desktop shell for the pi coding agent",
   "homepage": "https://github.com/aletheics/zeno",
   "author": "aletheics <noreply@users.noreply.github.com>",
   "type": "module",

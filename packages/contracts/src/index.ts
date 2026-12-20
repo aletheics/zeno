@@ -1,17 +1,4 @@
-export const IPC_PROTOCOL_VERSION = 2 as const;
-
-export * from "./orchestrator.ts";
-
-import type {
-  Agent,
-  Approval,
-  OrchestratorToolDescriptor,
-  PlanStatus,
-  Project,
-  Review,
-  Task,
-  TaskPlan,
-} from "./orchestrator.ts";
+export const IPC_PROTOCOL_VERSION = 1 as const;
 
 export interface ResourceCounts {
   extensions: number;
@@ -809,14 +796,6 @@ export type HostCommand =
       /** Open most recent session for cwd when no sessionFile is given. */
       resumeRecent?: boolean;
       projectTrusted?: boolean;
-      /**
-       * Main-owned orchestrator tools to expose to this session via pi custom
-       * tools. Calls round-trip through `orchestrator.toolRequest` /
-       * `orchestrator.toolResult`.
-       */
-      orchestratorTools?: OrchestratorToolDescriptor[];
-      /** Extra system prompt lines appended in-memory for role sessions. */
-      appendSystemPrompt?: string[];
     }
   | {
       protocolVersion: typeof IPC_PROTOCOL_VERSION;
@@ -1128,20 +1107,6 @@ export type HostCommand =
       protocolVersion: typeof IPC_PROTOCOL_VERSION;
       type: "host.snapshot" | "host.shutdown" | "agent.abort" | "test.sequenceGap";
       requestId: string;
-    }
-  | {
-      /**
-       * Reply from main to an `orchestrator.toolRequest` emitted by the host.
-       * Manager/Planner sessions call main-owned orchestrator tools through this
-       * round-trip; the authority for task state stays in main.
-       */
-      protocolVersion: typeof IPC_PROTOCOL_VERSION;
-      type: "orchestrator.toolResult";
-      requestId: string;
-      toolRequestId: string;
-      ok: boolean;
-      value?: unknown;
-      error?: string;
     };
 
 export type HostEvent =
@@ -1350,14 +1315,6 @@ export type HostEvent =
       type: "util.text";
       requestId?: string;
       text: string;
-    }
-  | {
-      protocolVersion: typeof IPC_PROTOCOL_VERSION;
-      type: "orchestrator.toolRequest";
-      runtimeId: string;
-      toolRequestId: string;
-      toolName: string;
-      args: unknown;
     };
 
 /** Progress events while ensuring the global `pi` CLI is present. */
@@ -1937,36 +1894,10 @@ export interface ZenoDesktopApi {
       sessionFile?: string;
       resumeRecent?: boolean;
       force?: boolean;
-      /** `"manager"` exposes main-owned orchestrator tools to this session. */
-      role?: "manager";
     }): Promise<HostSnapshot>;
     stop(): Promise<void>;
     snapshot(): Promise<HostSnapshot>;
     onEvent(listener: (event: HostEvent) => void): () => void;
-  };
-  /** Manager-driven multi-agent orchestration: plans, tasks, approvals, agents. */
-  orchestrator: {
-    listProjects(): Promise<Project[]>;
-    createProject(path: string, name?: string): Promise<Project>;
-    listPlans(): Promise<TaskPlan[]>;
-    listTasks(planId: string): Promise<Task[]>;
-    proposePlan(input: { projectId: string; goal: string; tasks: unknown[] }): Promise<{
-      planId: string;
-      goal: string;
-      status: PlanStatus;
-      approvalId: string;
-      tasks: Task[];
-    }>;
-    approvePlan(planId: string): Promise<{ plan: TaskPlan; tasks: Task[] }>;
-    rejectPlan(planId: string): Promise<TaskPlan>;
-    retryTask(taskId: string): Promise<Task>;
-    cancelTask(taskId: string): Promise<Task>;
-    listApprovals(): Promise<Approval[]>;
-    decideApproval(id: string, status: "approved" | "rejected" | "expired"): Promise<Approval>;
-    listAgents(): Promise<Agent[]>;
-    listReviews(): Promise<Review[]>;
-    /** Fired by main whenever a plan/task/run state changes (worker settle, tick, approval). */
-    onChanged(listener: () => void): () => void;
   };
   workspace: {
     getCwd(): Promise<string | undefined>;
@@ -2368,19 +2299,6 @@ function isStringArray(value: unknown): value is string[] {
 
 function isModelSelector(value: unknown): boolean {
   return isRecord(value) && typeof value.provider === "string" && typeof value.id === "string";
-}
-
-function isOrchestratorToolDescriptor(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    typeof value.name === "string" &&
-    value.name.length > 0 &&
-    typeof value.label === "string" &&
-    typeof value.description === "string" &&
-    isRecord(value.parameters) &&
-    (value.promptSnippet === undefined || typeof value.promptSnippet === "string") &&
-    (value.promptGuidelines === undefined || isStringArray(value.promptGuidelines))
-  );
 }
 
 function isExtensionUiMethod(value: unknown): value is ExtensionUiMethod {
@@ -2845,11 +2763,7 @@ export function isHostCommand(value: unknown): value is HostCommand {
       (value.persistSession === undefined || typeof value.persistSession === "boolean") &&
       (value.sessionFile === undefined || typeof value.sessionFile === "string") &&
       (value.resumeRecent === undefined || typeof value.resumeRecent === "boolean") &&
-      (value.projectTrusted === undefined || typeof value.projectTrusted === "boolean") &&
-      (value.orchestratorTools === undefined ||
-        (Array.isArray(value.orchestratorTools) &&
-          value.orchestratorTools.every(isOrchestratorToolDescriptor))) &&
-      (value.appendSystemPrompt === undefined || isStringArray(value.appendSystemPrompt))
+      (value.projectTrusted === undefined || typeof value.projectTrusted === "boolean")
     );
   }
   if (value.type === "agent.prompt") {
@@ -2859,13 +2773,6 @@ export function isHostCommand(value: unknown): value is HostCommand {
         value.streamingBehavior === "steer" ||
         value.streamingBehavior === "followUp") &&
       (value.imagePaths === undefined || isStringArray(value.imagePaths))
-    );
-  }
-  if (value.type === "orchestrator.toolResult") {
-    return (
-      typeof value.toolRequestId === "string" &&
-      typeof value.ok === "boolean" &&
-      (value.error === undefined || typeof value.error === "string")
     );
   }
   if (value.type === "util.complete-text") {
@@ -3096,12 +3003,6 @@ export function isHostEvent(value: unknown): value is HostEvent {
         isExtensionUiMethod(value.method) &&
         value.args !== undefined &&
         (value.timeoutMs === undefined || typeof value.timeoutMs === "number")
-      );
-    case "orchestrator.toolRequest":
-      return (
-        typeof value.runtimeId === "string" &&
-        typeof value.toolRequestId === "string" &&
-        typeof value.toolName === "string"
       );
     case "test.photonResult":
       return (

@@ -4,7 +4,6 @@ import {
   type CreateAgentSessionFromServicesOptions,
   type CreateAgentSessionRuntimeFactory,
   type ExtensionError,
-  type ExtensionFactory,
   type PackageSource,
   createAgentSessionFromServices,
   createAgentSessionRuntime,
@@ -245,13 +244,6 @@ export interface CreateZenoRuntimeOptions {
   sessionDir?: string;
   projectTrusted?: boolean;
   onExtensionUiRequest?: (request: ExtensionUiRequestEvent) => void;
-  /**
-   * In-memory inline pi extensions (e.g. host-owned orchestrator tool proxies).
-   * Never written to pi home or project settings.
-   */
-  extensionFactories?: ExtensionFactory[];
-  /** Extra system prompt lines for role sessions (e.g. Manager instructions). */
-  appendSystemPrompt?: string[];
 }
 
 export interface ZenoRuntimeHandle {
@@ -1539,15 +1531,7 @@ export async function createPixRuntime(
       cwd,
       agentDir,
       settingsManager,
-      resourceLoaderOptions: {
-        additionalExtensionPaths: temporaryExtensionPaths,
-        ...(options.extensionFactories?.length
-          ? { extensionFactories: options.extensionFactories }
-          : {}),
-        ...(options.appendSystemPrompt?.length
-          ? { appendSystemPrompt: options.appendSystemPrompt }
-          : {}),
-      },
+      resourceLoaderOptions: { additionalExtensionPaths: temporaryExtensionPaths },
     });
     // Keep only the latest service-layer config diagnostics for this session instance.
     configDiagnostics.length = 0;

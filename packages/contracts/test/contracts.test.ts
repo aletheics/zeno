@@ -15,12 +15,7 @@ describe("host contract validation", () => {
 
   it("rejects unknown commands and protocol versions", () => {
     expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION + 1,
-        type: "host.start",
-        requestId: "r",
-        cwd: "/tmp",
-      }),
+      isHostCommand({ protocolVersion: 2, type: "host.start", requestId: "r", cwd: "/tmp" }),
     ).toBe(false);
     expect(
       isHostCommand({ protocolVersion: IPC_PROTOCOL_VERSION, type: "host.exec", requestId: "r" }),
@@ -593,83 +588,6 @@ describe("host contract validation", () => {
             source: "builtin",
           },
         ],
-      }),
-    ).toBe(false);
-  });
-
-  it("validates orchestrator tool proxy messages", () => {
-    expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "host.start",
-        requestId: "request-start",
-        cwd: "/tmp/project",
-        orchestratorTools: [
-          {
-            name: "zeno_plan_propose",
-            label: "Propose plan",
-            description: "Propose a plan",
-            parameters: { type: "object", properties: {} },
-          },
-        ],
-      }),
-    ).toBe(true);
-    expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "host.start",
-        requestId: "request-start-bad",
-        cwd: "/tmp/project",
-        orchestratorTools: [{ name: "x", label: "x", description: "x", parameters: "nope" }],
-      }),
-    ).toBe(false);
-    expect(
-      isHostEvent({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "orchestrator.toolRequest",
-        runtimeId: "runtime-1",
-        toolRequestId: "tool-1",
-        toolName: "zeno_plan_propose",
-        args: { goal: "ship" },
-      }),
-    ).toBe(true);
-    expect(
-      isHostEvent({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "orchestrator.toolRequest",
-        runtimeId: "runtime-1",
-        toolRequestId: "tool-1",
-        toolName: 42,
-        args: {},
-      }),
-    ).toBe(false);
-    expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "orchestrator.toolResult",
-        requestId: "request-1",
-        toolRequestId: "tool-1",
-        ok: true,
-        value: { planId: "plan-1" },
-      }),
-    ).toBe(true);
-    expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "orchestrator.toolResult",
-        requestId: "request-1",
-        toolRequestId: "tool-1",
-        ok: false,
-        error: "validation failed",
-      }),
-    ).toBe(true);
-    expect(
-      isHostCommand({
-        protocolVersion: IPC_PROTOCOL_VERSION,
-        type: "orchestrator.toolResult",
-        requestId: "request-1",
-        toolRequestId: "tool-1",
-        ok: "yes",
       }),
     ).toBe(false);
   });

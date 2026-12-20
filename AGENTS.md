@@ -2,33 +2,25 @@
 
 本文件是给 AI agent（以及贡献者）读的项目规范入口。改代码前先读这里，细节见 `docs/llm-wiki/` 下的分项规则。
 
-## 产品定位
-
-**Zeno — Your Personal AI Development Team**：Manager-driven Multi-Agent Software Development 桌面应用。用户描述开发目标，由 Manager / Planner / Task Orchestrator / Agent Runtime / Workspace Manager / Quality Gate 组织 AI Coding Agent 团队完成计划、拆解、并行执行、验证、Review 与交付。Zeno 不是另一个普通 AI IDE，也不是单纯的 Pi GUI 或手动 Agent 控制面板。
-
-实现以 Zeno 为主体，Orca（本地参考 `references/`，MIT，Copyright (c) 2026 Lovecast Inc.）为复用参考；复制其代码需保留 MIT 版权声明并登记到 `NOTICE`。当前分阶段计划与源码审计见 [phase1-architecture-audit.md](docs/llm-wiki/phase1-architecture-audit.md)。
-
 ## 先读
 
 1. `docs/llm-wiki/` —— 产品规则，目前有：
    - [i18n.md](docs/llm-wiki/i18n.md) —— 所有 UI 文案走 `t()`，`zh` 为键源，不得硬编码
    - [dialogs.md](docs/llm-wiki/dialogs.md) —— 禁止 `window.confirm/alert/prompt`，统一用 `ConfirmDialog` / `ErrorDialog`
    - [release.md](docs/llm-wiki/release.md) —— 发版手顺（tag 驱动版本、CHANGELOG、发布资产）
-   - [phase1-architecture-audit.md](docs/llm-wiki/phase1-architecture-audit.md) —— 迁移审计、文件级清单、依赖图、风险与阶段计划
 
 ## 架构不变量（不可破坏）
 
 ```text
-React Renderer → Preload → Electron Main（含确定性 Orchestrator）→ utilityProcess Agent Host（每 run 一个）→ pi SDK
+React Renderer → Preload → Electron Main → utilityProcess Agent Host → pi SDK
 ```
 
 - Renderer 无 Node 权限。
-- Main 监督 Agent Host，并拥有确定性的 Orchestrator（任务/计划/调度/Workspace/审批/质量门状态）；Main 仍不执行 pi 工具或扩展。
-- Manager 不是 Prompt：任务状态、调度、执行事件、恢复与权限由 Orchestrator 持久化并控制；Manager/Planner/Reviewer 是带受控工具的 pi session。
+- Main 只监督 Agent Host，不执行 pi 工具或扩展。
 - Agent Host 通过公开的 `@earendil-works/pi-coding-agent` SDK 工作。
-- Electron `userData` 可存桌面偏好与 Zeno 编排状态（任务/Run/Review/审批），但绝不是第二层 agent 配置；agent 配置只归 pi home。
+- Electron `userData` 只存桌面壳偏好，绝不是第二层 agent 配置。
 - 一个全新的 pi home 不应收到任何 Zeno 包、资源或自定义设置。
-- `utilityProcess` 提供的是崩溃隔离，不是安全沙箱；Git Worktree 也不是安全沙箱，高风险操作必须走审批与路径校验。
+- `utilityProcess` 提供的是崩溃隔离，不是安全沙箱。
 
 ## 文案（i18n）
 

@@ -9,19 +9,14 @@ import {
   Archive,
   ArrowLeft,
   Bell,
-  Bot,
   Cat,
   CircleAlert,
   Boxes,
-  ClipboardCheck,
   Download,
   Folder,
   FolderGit2,
   GitBranch,
-  Globe,
-  House,
   Keyboard,
-  ListTodo,
   Network,
   Package,
   Palette,
@@ -38,7 +33,6 @@ import {
   Terminal,
   BarChart3,
   Cpu,
-  Users,
 } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -110,12 +104,6 @@ export interface AppSidebarProps {
   onResizeWidth: (px: number) => void;
   onNewThread: () => void;
   onSelectProject: (path: string | undefined) => void;
-  onOpenHome: () => void;
-  onOpenManager: () => void;
-  onOpenTasks: () => void;
-  onOpenAgents: () => void;
-  onOpenWorkspacePage: () => void;
-  onOpenReviews: () => void;
   onOpenProjects: () => void;
   onOpenPackages: () => void;
   onOpenResources: () => void;
@@ -377,55 +365,6 @@ function ProductRail(
           <button type="button" data-testid="theme-toggle" onClick={props.onToggleTheme} />
         </span>
       </div>
-
-      {/* Zeno team workspace: Manager-driven pages (Orca-style quiet rail). */}
-      <nav
-        className="mb-2 flex flex-col gap-0 border-b border-[var(--sidebar-border)] pb-2"
-        aria-label={tr("nav.teamSection")}
-      >
-        <NavBtn
-          testId="nav-home"
-          active={props.view === "home"}
-          icon={<House className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.home")}
-          onClick={props.onOpenHome}
-        />
-        <NavBtn
-          testId="nav-manager"
-          active={props.view === "thread"}
-          icon={<Bot className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.manager")}
-          onClick={props.onOpenManager}
-        />
-        <NavBtn
-          testId="nav-tasks"
-          active={props.view === "tasks"}
-          icon={<ListTodo className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.tasks")}
-          onClick={props.onOpenTasks}
-        />
-        <NavBtn
-          testId="nav-agents"
-          active={props.view === "agents"}
-          icon={<Users className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.agents")}
-          onClick={props.onOpenAgents}
-        />
-        <NavBtn
-          testId="nav-workspace"
-          active={props.view === "workspace"}
-          icon={<Globe className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.workspace")}
-          onClick={props.onOpenWorkspacePage}
-        />
-        <NavBtn
-          testId="nav-reviews"
-          active={props.view === "reviews"}
-          icon={<ClipboardCheck className="size-4 shrink-0 opacity-70" strokeWidth={1.75} />}
-          label={tr("nav.reviews")}
-          onClick={props.onOpenReviews}
-        />
-      </nav>
 
       {/* Primary action — pure conversation (protrusion shows 选择项目). Project-bound new
           sessions only come from each project row action. */}

@@ -165,28 +165,6 @@ const api: ZenoDesktopApi = {
       return () => ipcRenderer.removeListener("zeno:host:event", handler);
     },
   },
-  orchestrator: {
-    listProjects: () => ipcRenderer.invoke("zeno:orchestrator:list-projects"),
-    createProject: (path, name) =>
-      ipcRenderer.invoke("zeno:orchestrator:create-project", path, name),
-    listPlans: () => ipcRenderer.invoke("zeno:orchestrator:list-plans"),
-    listTasks: (planId) => ipcRenderer.invoke("zeno:orchestrator:list-tasks", planId),
-    proposePlan: (input) => ipcRenderer.invoke("zeno:orchestrator:propose-plan", input),
-    approvePlan: (planId) => ipcRenderer.invoke("zeno:orchestrator:approve-plan", planId),
-    rejectPlan: (planId) => ipcRenderer.invoke("zeno:orchestrator:reject-plan", planId),
-    retryTask: (taskId) => ipcRenderer.invoke("zeno:orchestrator:retry-task", taskId),
-    cancelTask: (taskId) => ipcRenderer.invoke("zeno:orchestrator:cancel-task", taskId),
-    listApprovals: () => ipcRenderer.invoke("zeno:orchestrator:list-approvals"),
-    decideApproval: (id, status) =>
-      ipcRenderer.invoke("zeno:orchestrator:decide-approval", id, status),
-    listAgents: () => ipcRenderer.invoke("zeno:orchestrator:list-agents"),
-    listReviews: () => ipcRenderer.invoke("zeno:orchestrator:list-reviews"),
-    onChanged(listener) {
-      const handler = () => listener();
-      ipcRenderer.on("zeno:orchestrator:changed", handler);
-      return () => ipcRenderer.removeListener("zeno:orchestrator:changed", handler);
-    },
-  },
   workspace: {
     getCwd: () => ipcRenderer.invoke("zeno:workspace:get-cwd"),
     listRecent: () => ipcRenderer.invoke("zeno:workspace:list-recent"),

@@ -18,12 +18,6 @@
   --radius-lg: 0.75rem; /* 12px — cards, env panel, dialogs, popovers */
   --radius-xl: 0.75rem; /* align large surfaces to panel radius */
   --radius-2xl: 0.75rem;
-  /* Orca-derived chat typography steps (MIT — see NOTICE). */
-  --text-2xs: 11px;
-  --text-2xs--line-height: 1.4;
-  --text-3xs: 10px;
-  --text-3xs--line-height: 1.35;
-  --text-chat-code: var(--code-font-size, 12px);
 }
 
 /* Map CSS variables → Tailwind color utilities (bg-background, text-muted-foreground, …). */
@@ -119,22 +113,6 @@
   color-scheme: dark;
   /* Canvas */
   --background: #191919;
-  /*
-   * Orca-derived chat/shell role tokens (MIT, Copyright (c) 2026 Lovecast Inc. — see NOTICE).
-   * Keep light/dark parity in the matching [data-theme="light"] block.
-   */
-  --chat-canvas: var(--background);
-  --chat-foreground: var(--foreground);
-  --chat-foreground-faint: var(--muted-foreground);
-  --chat-user-surface: var(--surface-soft);
-  --chat-code-surface: #202020;
-  --chat-diff-added: oklch(0.72 0.14 150);
-  --chat-diff-removed: oklch(0.65 0.19 25);
-  --chat-focus-ring: var(--ring);
-  --shell-frame: #141414;
-  --shell-card-radius: var(--radius-lg);
-  --notice-surface: var(--surface-panel);
-  --notice-border: var(--border);
   --theme-background: var(--background);
   --foreground: oklch(0.985 0.004 260);
   /*
@@ -238,18 +216,6 @@
 [data-theme="light"] {
   color-scheme: light;
   --background: #ffffff;
-  --chat-canvas: var(--background);
-  --chat-foreground: var(--foreground);
-  --chat-foreground-faint: var(--muted-foreground);
-  --chat-user-surface: var(--surface-soft);
-  --chat-code-surface: #f3f3f3;
-  --chat-diff-added: oklch(0.52 0.13 150);
-  --chat-diff-removed: oklch(0.55 0.18 25);
-  --chat-focus-ring: var(--ring);
-  --shell-frame: #f1f2f4;
-  --shell-card-radius: var(--radius-lg);
-  --notice-surface: var(--surface-panel);
-  --notice-border: var(--border);
   --foreground: #171717;
   /*
    * Unified surfaces:

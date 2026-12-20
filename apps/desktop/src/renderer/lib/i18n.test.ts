@@ -133,22 +133,6 @@ describe("context menu labels", () => {
     expect(t("en", "terminal.context.paste")).toBe("Paste");
     expect(t("en", "terminal.context.selectAll")).toBe("Select all");
   });
-
-  it("labels the render error boundary", () => {
-    expect(t("zh", "appError.renderCrashTitle")).toBe("这个界面遇到了错误");
-    expect(t("en", "appError.renderCrashTitle")).toBe("This view hit an error");
-    expect(t("zh", "appError.retry")).toBe("重试");
-    expect(t("en", "appError.retry")).toBe("Retry");
-  });
-
-  it("labels the orchestrator pages and browser workspace", () => {
-    expect(t("zh", "nav.home")).toBe("首页");
-    expect(t("en", "nav.tasks")).toBe("Tasks");
-    expect(t("zh", "workspace.browser.invalidUrl")).toContain("http://");
-    expect(t("en", "workspace.browser.invalidUrl")).toContain("https://");
-    expect(t("zh", "taskStatus.waiting_approval")).toBe("待审批");
-    expect(t("en", "approvalKind.plan")).toBe("Plan approval");
-  });
 });
 
 describe("i18n key sync", () => {

@@ -27,13 +27,6 @@ import { Composer } from "./components/Composer.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
 import { McpServersSection } from "./components/McpServersSection.tsx";
 import { ErrorDialog } from "./components/ErrorDialog.tsx";
-import { RecoverableRenderErrorBoundary } from "./components/RecoverableRenderErrorBoundary.tsx";
-import { AgentsPage } from "./components/orchestrator/AgentsPage.tsx";
-import { HomePage } from "./components/orchestrator/HomePage.tsx";
-import { ReviewsPage } from "./components/orchestrator/ReviewsPage.tsx";
-import { TasksPage } from "./components/orchestrator/TasksPage.tsx";
-import { WorkspacePage } from "./components/orchestrator/WorkspacePage.tsx";
-import { useOrchestratorStore } from "./store/orchestrator-store.ts";
 import { unwrapRemoteIpcError } from "../shared/ipc-error.ts";
 import { ExtensionUiChrome } from "./components/ExtensionUiChrome.tsx";
 import { ExtensionUiHost } from "./components/ExtensionUiHost.tsx";
@@ -206,14 +199,6 @@ function App() {
     }
   }, []);
 
-  useEffect(() => {
-    const orchestrator = window.zeno?.orchestrator;
-    if (!orchestrator?.onChanged) return;
-    return orchestrator.onChanged(() => {
-      void useOrchestratorStore.getState().refresh();
-    });
-  }, []);
-
   const status = useShellStore((s) => s.status);
   const snapshot = useShellStore((s) => s.snapshot);
   const events = useShellStore((s) => s.events);
@@ -376,8 +361,6 @@ function App() {
    * Main process may already be running ensure; we join that work and show live status.
    */
   const lastEscapeAtRef = useRef(0);
-  /** True once the foreground host was started with the Manager role (orchestrator tools). */
-  const managerRoleRef = useRef(false);
   const threadColumnRef = useRef<HTMLElement | null>(null);
   const setSidebarOpen = useShellStore((s) => s.setSidebarOpen);
   const setLastFailure = useShellStore((s) => s.setLastFailure);
@@ -1964,61 +1947,6 @@ function App() {
     setSidebarOpen(false);
   }
 
-  function openHome() {
-    setView("home");
-    setSidebarOpen(false);
-  }
-
-  function openTasks() {
-    setView("tasks");
-    setSidebarOpen(false);
-  }
-
-  function openAgents() {
-    setView("agents");
-    setSidebarOpen(false);
-  }
-
-  function openReviews() {
-    setView("reviews");
-    setSidebarOpen(false);
-  }
-
-  function openWorkspacePage() {
-    setView("workspace");
-    setSidebarOpen(false);
-  }
-
-  /**
-   * Manager chat: same foreground chat surface, but the host is (re)started with
-   * `role: "manager"` so main exposes the validated orchestrator tools.
-   */
-  async function openManager() {
-    setView("thread");
-    setSidebarOpen(false);
-    if (managerRoleRef.current) return;
-    try {
-      await window.zeno.host.stop().catch(() => undefined);
-      const store = useShellStore.getState();
-      let cwd =
-        asProjectPath(store.snapshot?.cwd) ??
-        asProjectPath(selectedWorkspacePath) ??
-        (await window.zeno.workspace.getCwd().catch(() => undefined));
-      if (!cwd || isNonProjectWorkspacePath(cwd)) {
-        cwd = await window.zeno.workspace.ensureConversation();
-      }
-      if (!isNonProjectWorkspacePath(cwd)) selectWorkspacePath(cwd);
-      setStatus("Starting Manager…");
-      const snapshot = await window.zeno.host.start({ cwd, role: "manager" });
-      managerRoleRef.current = true;
-      acceptSnapshot(snapshot);
-      setStatus("Agent Host ready");
-      await refreshThreads();
-    } catch (error) {
-      reportAppError(error, "Manager failed to start");
-    }
-  }
-
   async function openPackages() {
     setView("packages");
     setSidebarOpen(false);
@@ -3255,12 +3183,6 @@ function App() {
         onResizeWidth={(px) => setSidebarWidthPx(px)}
         onNewThread={() => void newBlankTask()}
         onSelectProject={(path) => selectProjectPath(path)}
-        onOpenHome={() => openHome()}
-        onOpenManager={() => void openManager()}
-        onOpenTasks={() => openTasks()}
-        onOpenAgents={() => openAgents()}
-        onOpenWorkspacePage={() => openWorkspacePage()}
-        onOpenReviews={() => openReviews()}
         onOpenProjects={() => openProjects()}
         onOpenPackages={() => void openPackages()}
         onOpenResources={() => void openResources()}
@@ -3568,16 +3490,6 @@ function App() {
               />
             </div>
           </section>
-        ) : view === "home" ? (
-          <HomePage onOpenTasks={() => openTasks()} onOpenReviews={() => openReviews()} />
-        ) : view === "tasks" ? (
-          <TasksPage />
-        ) : view === "agents" ? (
-          <AgentsPage />
-        ) : view === "workspace" ? (
-          <WorkspacePage />
-        ) : view === "reviews" ? (
-          <ReviewsPage />
         ) : view === "projects" ? (
           <ProjectsPage
             locale={locale}
@@ -4613,24 +4525,10 @@ function ResourcesPage(props: {
   );
 }
 
-function AppRoot() {
-  const locale = useShellStore((s) => s.locale);
-  return (
-    <RecoverableRenderErrorBoundary
-      boundaryId="app.root"
-      title={t(locale, "appError.renderCrashTitle")}
-      description={t(locale, "appError.renderCrashDescription")}
-      retryLabel={t(locale, "appError.retry")}
-    >
-      <App />
-    </RecoverableRenderErrorBoundary>
-  );
-}
-
 const root = document.querySelector("#root");
 if (!root) throw new Error("Renderer root element is missing");
 createRoot(root).render(
   <StrictMode>
-    <AppRoot />
+    <App />
   </StrictMode>,
 );

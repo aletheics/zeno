@@ -19,8 +19,6 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { ProviderOAuthCoordinator, type OAuthModelRuntime } from "./provider-oauth.ts";
-import { limitRuntimeEvent } from "./event-limits.ts";
-import { OrchestratorToolBridge } from "./orchestrator-tools.ts";
 
 interface ElectronParentPort {
   postMessage(message: unknown): void;
@@ -46,8 +44,6 @@ process.on("unhandledRejection", (reason) => {
 let handle: ZenoRuntimeHandle | undefined;
 let unsubscribe: (() => void) | undefined;
 let sequence = 0;
-let activeRuntimeId: string | undefined;
-let orchestratorBridge: OrchestratorToolBridge | undefined;
 
 function post(event: HostEvent): void {
   parentPort.postMessage(event);
@@ -360,7 +356,7 @@ function bindRuntimeEvents(runtimeHandle: ZenoRuntimeHandle): void {
       type: "runtime.event",
       runtimeId: runtimeHandle.runtimeId,
       sequence: ++sequence,
-      event: limitRuntimeEvent(projected),
+      event: projected,
     });
   });
 }
@@ -373,9 +369,6 @@ async function handleCommand(command: HostCommand): Promise<void> {
         testOAuthProviders.clear();
         unsubscribe?.();
         unsubscribe = undefined;
-        orchestratorBridge?.rejectAll(new Error("Agent Host restarted"));
-        orchestratorBridge = undefined;
-        activeRuntimeId = undefined;
         await handle?.dispose();
         const options: CreateZenoRuntimeOptions = { cwd: command.cwd };
         if (command.agentDir) options.agentDir = command.agentDir;
@@ -385,20 +378,8 @@ async function handleCommand(command: HostCommand): Promise<void> {
         if (command.sessionFile) options.sessionFile = command.sessionFile;
         if (command.resumeRecent !== undefined) options.resumeRecent = command.resumeRecent;
         if (command.projectTrusted !== undefined) options.projectTrusted = command.projectTrusted;
-        if (command.appendSystemPrompt?.length) {
-          options.appendSystemPrompt = command.appendSystemPrompt;
-        }
         options.onExtensionUiRequest = post;
-        if (command.orchestratorTools?.length) {
-          const bridge = new OrchestratorToolBridge({
-            getRuntimeId: () => activeRuntimeId ?? "",
-            post,
-          });
-          options.extensionFactories = [bridge.createExtension(command.orchestratorTools)];
-          orchestratorBridge = bridge;
-        }
         handle = await createPixRuntime(options);
-        activeRuntimeId = handle.runtimeId;
         sequence = 0;
         bindRuntimeEvents(handle);
         post({
@@ -1154,9 +1135,6 @@ async function handleCommand(command: HostCommand): Promise<void> {
         providerOAuth.cancel();
         unsubscribe?.();
         unsubscribe = undefined;
-        orchestratorBridge?.rejectAll(new Error("Agent Host stopped"));
-        orchestratorBridge = undefined;
-        activeRuntimeId = undefined;
         await handle?.dispose();
         handle = undefined;
         post({
@@ -1164,11 +1142,6 @@ async function handleCommand(command: HostCommand): Promise<void> {
           type: "host.stopped",
           requestId: command.requestId,
         });
-        break;
-      }
-      case "orchestrator.toolResult": {
-        // Late results after timeout/abort are ignored; the pending call is gone.
-        orchestratorBridge?.resolveResult(command);
         break;
       }
     }
