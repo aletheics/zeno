@@ -546,6 +546,13 @@ export class OrchestratorStore {
     return row ? toAgent(row) : undefined;
   }
 
+  listAgents(): Agent[] {
+    const rows = this.db
+      .prepare("SELECT * FROM agents ORDER BY created_at, id")
+      .all() as unknown as AgentRow[];
+    return rows.map(toAgent);
+  }
+
   createSession(input: {
     id: string;
     agentId: string;
@@ -832,6 +839,25 @@ export class OrchestratorStore {
     return review;
   }
 
+  listReviews(): Review[] {
+    const rows = this.db
+      .prepare("SELECT * FROM reviews ORDER BY created_at, id")
+      .all() as unknown as ReviewRow[];
+    return rows.map((row) => {
+      const review: Review = {
+        id: row.id,
+        taskId: row.task_id,
+        runId: row.run_id,
+        status: row.status,
+        summary: row.summary,
+        comments: parseComments(row.comments_json),
+        createdAt: row.created_at,
+      };
+      if (row.reviewer_run_id) review.reviewerRunId = row.reviewer_run_id;
+      return review;
+    });
+  }
+
   transitionReview(
     id: string,
     to: ReviewStatus,
@@ -906,6 +932,30 @@ export class OrchestratorStore {
     if (row.run_id) approval.runId = row.run_id;
     if (row.decided_at) approval.decidedAt = row.decided_at;
     return approval;
+  }
+
+  listApprovals(status?: ApprovalStatus): Approval[] {
+    const rows = (status
+      ? this.db
+          .prepare("SELECT * FROM approvals WHERE status = ? ORDER BY requested_at, id")
+          .all(status)
+      : this.db
+          .prepare("SELECT * FROM approvals ORDER BY requested_at, id")
+          .all()) as unknown as ApprovalRow[];
+    return rows.map((row) => {
+      const approval: Approval = {
+        id: row.id,
+        projectId: row.project_id,
+        kind: row.kind,
+        payload: parseUnknown(row.payload_json),
+        status: row.status,
+        requestedAt: row.requested_at,
+      };
+      if (row.task_id) approval.taskId = row.task_id;
+      if (row.run_id) approval.runId = row.run_id;
+      if (row.decided_at) approval.decidedAt = row.decided_at;
+      return approval;
+    });
   }
 
   decideApproval(id: string, to: Exclude<ApprovalStatus, "pending">): Approval {

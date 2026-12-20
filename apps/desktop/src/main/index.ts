@@ -85,10 +85,13 @@ import {
   sanitizeUtilityProcessEnv,
 } from "./host-spawn.ts";
 import { showSingleFlightOpenDialog } from "./ipc/single-flight-dialog.ts";
+import { isAllowedBrowserWebviewUrl, shouldAllowWebviewAttach } from "./browser-webview-policy.ts";
 import { assertTrustedIpcSender, isTrustedIpcSender } from "./ipc/sender-trust.ts";
 import { openOrchestratorDatabase, type OrchestratorDatabase } from "./orchestrator/db/database.ts";
+import { ensureDefaultAgents } from "./orchestrator/default-agents.ts";
 import {
   MANAGER_ORCHESTRATOR_TOOLS,
+  MANAGER_SYSTEM_PROMPT,
   createOrchestratorToolHandler,
 } from "./orchestrator/manager-tools.ts";
 import { Orchestrator } from "./orchestrator/orchestrator.ts";
@@ -2345,7 +2348,9 @@ function getOrchestrator(): Orchestrator {
     orchestratorDb = openOrchestratorDatabase(
       join(app.getPath("userData"), "zeno-orchestrator.db"),
     );
-    orchestratorService = new Orchestrator(new OrchestratorStore(orchestratorDb));
+    const store = new OrchestratorStore(orchestratorDb);
+    ensureDefaultAgents(store);
+    orchestratorService = new Orchestrator(store);
   }
   return orchestratorService;
 }
@@ -2986,6 +2991,7 @@ class HostSupervisor {
     if (this.#resumeRecent && !this.#sessionFile) command.resumeRecent = true;
     if (this.#role === "manager") {
       command.orchestratorTools = MANAGER_ORCHESTRATOR_TOOLS.map((tool) => ({ ...tool }));
+      command.appendSystemPrompt = [MANAGER_SYSTEM_PROMPT];
     }
 
     const event = await this.#request(command);
@@ -4642,7 +4648,25 @@ async function createWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: true,
       preload: join(currentDirectory, "..", "preload", "preload.cjs"),
+      // Embedded browser pane guests only; each guest is hardened in will-attach-webview.
+      webviewTag: true,
     },
+  });
+
+  // Browser guests: only http(s)/about:blank, hardened webPreferences, no preload/popups.
+  mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    if (!shouldAllowWebviewAttach(params.src)) {
+      event.preventDefault();
+      return;
+    }
+    delete webPreferences.preload;
+    delete params.preload;
+    delete params.allowpopups;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
   });
 
   // 安全：阻止主 frame 导航离开应用入口，避免 preload 暴露的 IPC 面落到外部站点。
@@ -4719,6 +4743,15 @@ async function createWindow(): Promise<void> {
 // On Windows this must run before the first window, or the shell keeps the wrong taskbar icon.
 applyWindowsAppUserModelId();
 app.setName("Zeno");
+
+// Guest webContents created by the browser pane: no popups, web URLs only.
+app.on("web-contents-created", (_event, contents) => {
+  if (contents.getType() !== "webview") return;
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  contents.on("will-navigate", (event, url) => {
+    if (!isAllowedBrowserWebviewUrl(url)) event.preventDefault();
+  });
+});
 
 function openSystemNotificationSettings(): void {
   if (process.platform === "darwin") {
@@ -5204,6 +5237,53 @@ void app
       piTuiGuard.release();
       return supervisor?.stop();
     });
+    handleIpc("zeno:orchestrator:list-projects", () => getOrchestrator().listProjects());
+    handleIpc("zeno:orchestrator:create-project", (_event, path: unknown, name?: unknown) =>
+      getOrchestrator().createProject(path, name),
+    );
+    handleIpc("zeno:orchestrator:list-plans", () => getOrchestrator().listPlans());
+    handleIpc("zeno:orchestrator:list-tasks", (_event, planId: unknown) => {
+      if (typeof planId !== "string" || !planId.trim()) throw new Error("Invalid planId");
+      return getOrchestrator().listTasks(planId);
+    });
+    handleIpc("zeno:orchestrator:propose-plan", async (_event, input: unknown) => {
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        throw new Error("Invalid plan input");
+      }
+      const record = input as Record<string, unknown>;
+      const result = await getOrchestrator().proposePlan(record.projectId, record);
+      return {
+        planId: result.plan.id,
+        goal: result.plan.goal,
+        status: result.plan.status,
+        approvalId: result.approval.id,
+        tasks: result.tasks,
+      };
+    });
+    handleIpc("zeno:orchestrator:approve-plan", async (_event, planId: unknown) => {
+      if (typeof planId !== "string" || !planId.trim()) throw new Error("Invalid planId");
+      const result = await getOrchestrator().approvePlan(planId);
+      return { plan: result.plan, tasks: getOrchestrator().listTasks(planId) };
+    });
+    handleIpc("zeno:orchestrator:reject-plan", (_event, planId: unknown) => {
+      if (typeof planId !== "string" || !planId.trim()) throw new Error("Invalid planId");
+      return getOrchestrator().rejectPlan(planId);
+    });
+    handleIpc("zeno:orchestrator:retry-task", (_event, taskId: unknown) => {
+      if (typeof taskId !== "string" || !taskId.trim()) throw new Error("Invalid taskId");
+      return getOrchestrator().retryTask(taskId);
+    });
+    handleIpc("zeno:orchestrator:cancel-task", (_event, taskId: unknown) => {
+      if (typeof taskId !== "string" || !taskId.trim()) throw new Error("Invalid taskId");
+      return getOrchestrator().cancelTask(taskId);
+    });
+    handleIpc("zeno:orchestrator:list-approvals", () => getOrchestrator().listApprovals());
+    handleIpc("zeno:orchestrator:decide-approval", (_event, id: unknown, status: unknown) => {
+      if (typeof id !== "string" || !id.trim()) throw new Error("Invalid approval id");
+      return getOrchestrator().decideApproval(id, status);
+    });
+    handleIpc("zeno:orchestrator:list-agents", () => getOrchestrator().listAgents());
+    handleIpc("zeno:orchestrator:list-reviews", () => getOrchestrator().listReviews());
     handleIpc("zeno:workspace:get-cwd", () => supervisor?.getWorkspaceCwd());
     handleIpc("zeno:workspace:list-recent", () => supervisor?.listRecentWorkspaces());
     handleIpc(

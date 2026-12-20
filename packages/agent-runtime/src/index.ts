@@ -250,6 +250,8 @@ export interface CreateZenoRuntimeOptions {
    * Never written to pi home or project settings.
    */
   extensionFactories?: ExtensionFactory[];
+  /** Extra system prompt lines for role sessions (e.g. Manager instructions). */
+  appendSystemPrompt?: string[];
 }
 
 export interface ZenoRuntimeHandle {
@@ -1541,6 +1543,9 @@ export async function createPixRuntime(
         additionalExtensionPaths: temporaryExtensionPaths,
         ...(options.extensionFactories?.length
           ? { extensionFactories: options.extensionFactories }
+          : {}),
+        ...(options.appendSystemPrompt?.length
+          ? { appendSystemPrompt: options.appendSystemPrompt }
           : {}),
       },
     });

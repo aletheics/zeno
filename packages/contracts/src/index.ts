@@ -2,7 +2,16 @@ export const IPC_PROTOCOL_VERSION = 2 as const;
 
 export * from "./orchestrator.ts";
 
-import type { OrchestratorToolDescriptor } from "./orchestrator.ts";
+import type {
+  Agent,
+  Approval,
+  OrchestratorToolDescriptor,
+  PlanStatus,
+  Project,
+  Review,
+  Task,
+  TaskPlan,
+} from "./orchestrator.ts";
 
 export interface ResourceCounts {
   extensions: number;
@@ -806,6 +815,8 @@ export type HostCommand =
        * `orchestrator.toolResult`.
        */
       orchestratorTools?: OrchestratorToolDescriptor[];
+      /** Extra system prompt lines appended in-memory for role sessions. */
+      appendSystemPrompt?: string[];
     }
   | {
       protocolVersion: typeof IPC_PROTOCOL_VERSION;
@@ -1933,6 +1944,28 @@ export interface ZenoDesktopApi {
     snapshot(): Promise<HostSnapshot>;
     onEvent(listener: (event: HostEvent) => void): () => void;
   };
+  /** Manager-driven multi-agent orchestration: plans, tasks, approvals, agents. */
+  orchestrator: {
+    listProjects(): Promise<Project[]>;
+    createProject(path: string, name?: string): Promise<Project>;
+    listPlans(): Promise<TaskPlan[]>;
+    listTasks(planId: string): Promise<Task[]>;
+    proposePlan(input: { projectId: string; goal: string; tasks: unknown[] }): Promise<{
+      planId: string;
+      goal: string;
+      status: PlanStatus;
+      approvalId: string;
+      tasks: Task[];
+    }>;
+    approvePlan(planId: string): Promise<{ plan: TaskPlan; tasks: Task[] }>;
+    rejectPlan(planId: string): Promise<TaskPlan>;
+    retryTask(taskId: string): Promise<Task>;
+    cancelTask(taskId: string): Promise<Task>;
+    listApprovals(): Promise<Approval[]>;
+    decideApproval(id: string, status: "approved" | "rejected" | "expired"): Promise<Approval>;
+    listAgents(): Promise<Agent[]>;
+    listReviews(): Promise<Review[]>;
+  };
   workspace: {
     getCwd(): Promise<string | undefined>;
     listRecent(): Promise<string[]>;
@@ -2813,7 +2846,8 @@ export function isHostCommand(value: unknown): value is HostCommand {
       (value.projectTrusted === undefined || typeof value.projectTrusted === "boolean") &&
       (value.orchestratorTools === undefined ||
         (Array.isArray(value.orchestratorTools) &&
-          value.orchestratorTools.every(isOrchestratorToolDescriptor)))
+          value.orchestratorTools.every(isOrchestratorToolDescriptor))) &&
+      (value.appendSystemPrompt === undefined || isStringArray(value.appendSystemPrompt))
     );
   }
   if (value.type === "agent.prompt") {

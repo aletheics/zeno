@@ -385,6 +385,9 @@ async function handleCommand(command: HostCommand): Promise<void> {
         if (command.sessionFile) options.sessionFile = command.sessionFile;
         if (command.resumeRecent !== undefined) options.resumeRecent = command.resumeRecent;
         if (command.projectTrusted !== undefined) options.projectTrusted = command.projectTrusted;
+        if (command.appendSystemPrompt?.length) {
+          options.appendSystemPrompt = command.appendSystemPrompt;
+        }
         options.onExtensionUiRequest = post;
         if (command.orchestratorTools?.length) {
           const bridge = new OrchestratorToolBridge({

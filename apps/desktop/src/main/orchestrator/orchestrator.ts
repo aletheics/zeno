@@ -1,5 +1,15 @@
-import type { Approval, Task, TaskPlan } from "@zeno/contracts";
+import type {
+  Agent,
+  Approval,
+  ApprovalStatus,
+  Project,
+  Review,
+  Task,
+  TaskPlan,
+} from "@zeno/contracts";
 import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { basename, resolve } from "node:path";
 import { validateTaskPlan } from "./plan-validator.ts";
 import { evaluateScheduler } from "./scheduler.ts";
 import { OrchestratorStore, OrchestratorStoreError } from "./store.ts";
@@ -59,6 +69,49 @@ export class Orchestrator {
 
   get concurrencyLimit(): number {
     return this.maxConcurrency;
+  }
+
+  listProjects(): Project[] {
+    return this.store.listProjects();
+  }
+
+  /** Register a real existing directory as a Zeno project (idempotent by path). */
+  createProject(path: unknown, name?: unknown): Project {
+    if (typeof path !== "string" || !path.trim()) {
+      throw new OrchestratorError("Project path must be a non-empty string");
+    }
+    const resolved = resolve(path.trim());
+    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+      throw new OrchestratorError(`Project path is not an existing directory: ${resolved}`);
+    }
+    const existing = this.store.listProjects().find((project) => project.path === resolved);
+    if (existing) return existing;
+    const displayName =
+      typeof name === "string" && name.trim() ? name.trim() : basename(resolved) || resolved;
+    return this.store.createProject({ id: this.newId(), path: resolved, name: displayName });
+  }
+
+  listPlans(): TaskPlan[] {
+    return this.store.listPlans();
+  }
+
+  listApprovals(status?: ApprovalStatus): Approval[] {
+    return this.store.listApprovals(status);
+  }
+
+  decideApproval(id: string, status: unknown): Approval {
+    if (status !== "approved" && status !== "rejected" && status !== "expired") {
+      throw new OrchestratorError(`Invalid approval decision: ${String(status)}`);
+    }
+    return this.store.decideApproval(id, status);
+  }
+
+  listAgents(): Agent[] {
+    return this.store.listAgents();
+  }
+
+  listReviews(): Review[] {
+    return this.store.listReviews();
   }
 
   /**
