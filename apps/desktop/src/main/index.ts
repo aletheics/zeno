@@ -84,6 +84,8 @@ import {
   resolveAgentHostEntry,
   sanitizeUtilityProcessEnv,
 } from "./host-spawn.ts";
+import { showSingleFlightOpenDialog } from "./ipc/single-flight-dialog.ts";
+import { assertTrustedIpcSender, isTrustedIpcSender } from "./ipc/sender-trust.ts";
 import { createAutoUpdateController, type AutoUpdateController } from "./auto-update.ts";
 import {
   ensureExtractedPiCli,
@@ -1281,12 +1283,23 @@ async function searchMcpCatalog(
 
 /** 仅信任主窗口 / 宠物窗口顶层 frame 发起的 IPC，拒绝子 frame / 外部内容。 */
 function assertTrustedSender(event: Electron.IpcMainInvokeEvent): void {
-  const trusted = [mainWindow, petWindow]
-    .filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()))
-    .some(
-      (win) => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame,
-    );
-  if (!trusted) throw new Error("不受信任的 IPC 发送方");
+  assertTrustedIpcSender(event, [mainWindow, petWindow]);
+}
+
+/**
+ * Every renderer-facing IPC handler is registered through this wrapper so sender
+ * trust is checked uniformly (not on a hand-picked subset).
+ */
+function handleIpc(
+  channel: string,
+  listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown,
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isTrustedIpcSender(event, [mainWindow, petWindow])) {
+      throw new Error("不受信任的 IPC 发送方");
+    }
+    return listener(event, ...args);
+  });
 }
 /** Restored BrowserWindow geometry (userData/zeno-desktop.json). */
 interface WindowBoundsPrefs {
@@ -2027,11 +2040,11 @@ function normalizePetTasks(raw: unknown): PetTask[] {
 }
 
 function registerPetIpc(): void {
-  ipcMain.handle("zeno:pet:get-prefs", (event) => {
+  handleIpc("zeno:pet:get-prefs", (event) => {
     assertTrustedSender(event);
     return loadDesktopPrefs().pet ?? PET_PREFS_FALLBACK;
   });
-  ipcMain.handle("zeno:pet:set-prefs", (event, raw: unknown) => {
+  handleIpc("zeno:pet:set-prefs", (event, raw: unknown) => {
     assertTrustedSender(event);
     const current = loadDesktopPrefs().pet ?? PET_PREFS_FALLBACK;
     const next = normalizePetPrefs(raw);
@@ -2039,19 +2052,19 @@ function registerPetIpc(): void {
     if (!next) return current;
     return applyPetPrefs({ ...current, ...next });
   });
-  ipcMain.handle("zeno:pet:show", (event) => {
+  handleIpc("zeno:pet:show", (event) => {
     assertTrustedSender(event);
     const prefs = loadDesktopPrefs().pet ?? PET_PREFS_FALLBACK;
     // Match zeno-update `show_pet`: showing also implies the pet is enabled,
     // otherwise `enabled && visible` stays false and the toggle snaps back off.
     return applyPetPrefs({ ...prefs, enabled: true, visible: true });
   });
-  ipcMain.handle("zeno:pet:hide", (event) => {
+  handleIpc("zeno:pet:hide", (event) => {
     assertTrustedSender(event);
     const prefs = loadDesktopPrefs().pet ?? PET_PREFS_FALLBACK;
     return applyPetPrefs({ ...prefs, visible: false });
   });
-  ipcMain.handle("zeno:pet:toggle", (event) => {
+  handleIpc("zeno:pet:toggle", (event) => {
     assertTrustedSender(event);
     const prefs = loadDesktopPrefs().pet ?? PET_PREFS_FALLBACK;
     // Match zeno-update `pet_toggle`: flip visibility atomically so `/pet` in
@@ -2061,15 +2074,15 @@ function registerPetIpc(): void {
     }
     return applyPetPrefs({ ...prefs, enabled: true, visible: true });
   });
-  ipcMain.handle("zeno:pet:get-focus", (event) => {
+  handleIpc("zeno:pet:get-focus", (event) => {
     assertTrustedSender(event);
     return lastPetFocus;
   });
-  ipcMain.handle("zeno:pet:get-tasks", (event) => {
+  handleIpc("zeno:pet:get-tasks", (event) => {
     assertTrustedSender(event);
     return lastPetTasks;
   });
-  ipcMain.handle("zeno:pet:push-focus", (event, raw: unknown) => {
+  handleIpc("zeno:pet:push-focus", (event, raw: unknown) => {
     assertTrustedSender(event);
     const next = normalizePetFocus(raw);
     if (!next) return;
@@ -2078,7 +2091,7 @@ function registerPetIpc(): void {
       petWindow.webContents.send(PET_FOCUS_CHANNEL, next);
     }
   });
-  ipcMain.handle("zeno:pet:push-tasks", (event, raw: unknown) => {
+  handleIpc("zeno:pet:push-tasks", (event, raw: unknown) => {
     assertTrustedSender(event);
     const next = normalizePetTasks(raw);
     lastPetTasks = next;
@@ -2086,31 +2099,31 @@ function registerPetIpc(): void {
       petWindow.webContents.send(PET_TASKS_CHANNEL, next);
     }
   });
-  ipcMain.handle("zeno:pet:open-settings", (event) => {
+  handleIpc("zeno:pet:open-settings", (event) => {
     assertTrustedSender(event);
     showMainWindow();
     sendPetCommand({ type: "open-settings" });
   });
-  ipcMain.handle("zeno:pet:focus-session", (event, sessionId: unknown) => {
+  handleIpc("zeno:pet:focus-session", (event, sessionId: unknown) => {
     assertTrustedSender(event);
     if (typeof sessionId !== "string" || !sessionId) return;
     showMainWindow();
     sendPetCommand({ type: "focus-session", sessionId });
   });
-  ipcMain.handle("zeno:pet:show-main", (event) => {
+  handleIpc("zeno:pet:show-main", (event) => {
     assertTrustedSender(event);
     showMainWindow();
   });
-  ipcMain.handle("zeno:pet:set-hit-chrome", (event) => {
+  handleIpc("zeno:pet:set-hit-chrome", (event) => {
     assertTrustedSender(event);
     // Tauri click-through hit regions are not needed: Electron keeps the whole
     // overlay interactive (policy.cursorClickThrough === false).
   });
-  ipcMain.handle("zeno:pet:read-frame", (event) => {
+  handleIpc("zeno:pet:read-frame", (event) => {
     assertTrustedSender(event);
     return readPetFrame();
   });
-  ipcMain.handle("zeno:pet:sync-size", (event, bounds: unknown) => {
+  handleIpc("zeno:pet:sync-size", (event, bounds: unknown) => {
     assertTrustedSender(event);
     if (!petWindow || petWindow.isDestroyed()) return;
     if (!bounds || typeof bounds !== "object") return;
@@ -2130,20 +2143,20 @@ function registerPetIpc(): void {
       height: Math.round(o.height as number),
     });
   });
-  ipcMain.handle("zeno:pet:set-dragging", (event) => {
+  handleIpc("zeno:pet:set-dragging", (event) => {
     assertTrustedSender(event);
   });
-  ipcMain.handle("zeno:pet:set-menu-open", (event) => {
+  handleIpc("zeno:pet:set-menu-open", (event) => {
     assertTrustedSender(event);
   });
-  ipcMain.handle("zeno:pet:set-ignore-cursor", (event) => {
+  handleIpc("zeno:pet:set-ignore-cursor", (event) => {
     assertTrustedSender(event);
   });
-  ipcMain.handle("zeno:pet:start-dragging", (event) => {
+  handleIpc("zeno:pet:start-dragging", (event) => {
     assertTrustedSender(event);
     // Electron uses manual nudge (petShouldManualDrag), so OS startDragging is a no-op.
   });
-  ipcMain.handle("zeno:pet:nudge", (event, dx: unknown, dy: unknown) => {
+  handleIpc("zeno:pet:nudge", (event, dx: unknown, dy: unknown) => {
     assertTrustedSender(event);
     if (!petWindow || petWindow.isDestroyed()) return;
     if (typeof dx !== "number" || typeof dy !== "number") return;
@@ -2151,7 +2164,7 @@ function registerPetIpc(): void {
     const b = petWindow.getBounds();
     petWindow.setPosition(Math.round(b.x + dx), Math.round(b.y + dy));
   });
-  ipcMain.handle("zeno:pet:policy", (event) => {
+  handleIpc("zeno:pet:policy", (event) => {
     assertTrustedSender(event);
     return PET_OVERLAY_POLICY_ELECTRON;
   });
@@ -3358,7 +3371,7 @@ class HostSupervisor {
       const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
       if (code !== "SESSION_IMPORT_CWD_MISSING" || cwdOverride) throw error;
       if (this.window.isDestroyed()) return undefined;
-      const picked = await dialog.showOpenDialog(this.window, {
+      const picked = await showSingleFlightOpenDialog(this.window, {
         title: "Choose a workspace for the imported session",
         buttonLabel: "Use this workspace",
         properties: ["openDirectory", "createDirectory"],
@@ -3462,7 +3475,7 @@ class HostSupervisor {
     | undefined
   > {
     if (!mainWindow || mainWindow.isDestroyed()) return undefined;
-    const result = await dialog.showOpenDialog(mainWindow, {
+    const result = await showSingleFlightOpenDialog(mainWindow, {
       title: "Import session JSONL",
       properties: ["openFile"],
       filters: [{ name: "JSONL", extensions: ["jsonl"] }],
@@ -4812,7 +4825,7 @@ void app
     } else {
       Menu.setApplicationMenu(null);
     }
-    ipcMain.handle("zeno:app:get-runtime", () => ({
+    handleIpc("zeno:app:get-runtime", () => ({
       platform: process.platform,
       isPackaged: app.isPackaged,
       enableTestCommands:
@@ -4822,7 +4835,7 @@ void app
       /** Windows uses native titleBarOverlay buttons; Linux needs renderer caption buttons. */
       customWindowControls: process.platform === "linux",
     }));
-    ipcMain.handle("zeno:app:get-update-status", () => {
+    handleIpc("zeno:app:get-update-status", () => {
       if (!autoUpdate) {
         return {
           state: "idle" as const,
@@ -4832,7 +4845,7 @@ void app
       }
       return autoUpdate.getStatus();
     });
-    ipcMain.handle("zeno:app:check-for-updates", () => {
+    handleIpc("zeno:app:check-for-updates", () => {
       if (!autoUpdate) {
         return {
           state: "not-available" as const,
@@ -4842,7 +4855,7 @@ void app
       }
       return autoUpdate.checkForUpdates();
     });
-    ipcMain.handle("zeno:app:download-update", () => {
+    handleIpc("zeno:app:download-update", () => {
       if (!autoUpdate) {
         return {
           state: "error" as const,
@@ -4853,11 +4866,11 @@ void app
       }
       return autoUpdate.downloadUpdate();
     });
-    ipcMain.handle("zeno:app:quit-and-install", () => {
+    handleIpc("zeno:app:quit-and-install", () => {
       autoUpdate?.quitAndInstall();
     });
-    ipcMain.handle("zeno:proxy:get", () => getProxyPrefs());
-    ipcMain.handle("zeno:proxy:set", async (_event, next: unknown) => {
+    handleIpc("zeno:proxy:get", () => getProxyPrefs());
+    handleIpc("zeno:proxy:set", async (_event, next: unknown) => {
       const prev = getProxyPrefs();
       const saved = setProxyPrefs(normalizeProxyPrefs(next));
       await applyAppSessionProxy(saved.app);
@@ -4871,55 +4884,51 @@ void app
       }
       return saved;
     });
-    ipcMain.handle("zeno:proxy:discover-local", () => discoverLocalProxies());
-    ipcMain.handle("zeno:window:minimize", () => {
+    handleIpc("zeno:proxy:discover-local", () => discoverLocalProxies());
+    handleIpc("zeno:window:minimize", () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
     });
-    ipcMain.handle("zeno:window:toggle-maximize", () => {
+    handleIpc("zeno:window:toggle-maximize", () => {
       if (!mainWindow || mainWindow.isDestroyed()) return false;
       if (mainWindow.isMaximized()) mainWindow.unmaximize();
       else mainWindow.maximize();
       return mainWindow.isMaximized();
     });
-    ipcMain.handle("zeno:window:close", () => {
+    handleIpc("zeno:window:close", () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
     });
-    ipcMain.handle("zeno:window:is-maximized", () =>
+    handleIpc("zeno:window:is-maximized", () =>
       Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()),
     );
-    ipcMain.handle("zeno:appearance:set-theme-source", (_event, source: unknown) => {
+    handleIpc("zeno:appearance:set-theme-source", (_event, source: unknown) => {
       if (source !== "light" && source !== "dark" && source !== "system") {
         throw new Error("Invalid native theme source");
       }
       nativeTheme.themeSource = source;
       applyNonMacWindowChrome(mainWindow);
     });
-    ipcMain.handle("zeno:appearance:get-app-scale", () => getAppScale());
-    ipcMain.handle("zeno:appearance:set-app-scale", (_event, scale: unknown) => setAppScale(scale));
+    handleIpc("zeno:appearance:get-app-scale", () => getAppScale());
+    handleIpc("zeno:appearance:set-app-scale", (_event, scale: unknown) => setAppScale(scale));
     const requireThemeLibrary = (): ThemeLibrary => {
       if (!themeLibrary) throw new Error("Theme library is not ready");
       return themeLibrary;
     };
-    ipcMain.handle("zeno:themes:list", () => requireThemeLibrary().list());
-    ipcMain.handle("zeno:themes:activate", (_event, id: unknown) =>
-      requireThemeLibrary().activate(id),
-    );
-    ipcMain.handle("zeno:themes:save", (_event, input: unknown) =>
-      requireThemeLibrary().save(input),
-    );
-    ipcMain.handle("zeno:themes:remove", (_event, id: unknown) => requireThemeLibrary().remove(id));
-    ipcMain.handle("zeno:themes:import-pick", async () => {
+    handleIpc("zeno:themes:list", () => requireThemeLibrary().list());
+    handleIpc("zeno:themes:activate", (_event, id: unknown) => requireThemeLibrary().activate(id));
+    handleIpc("zeno:themes:save", (_event, input: unknown) => requireThemeLibrary().save(input));
+    handleIpc("zeno:themes:remove", (_event, id: unknown) => requireThemeLibrary().remove(id));
+    handleIpc("zeno:themes:import-pick", async () => {
       if (!mainWindow) return undefined;
-      const result = await dialog.showOpenDialog(mainWindow, {
+      const result = await showSingleFlightOpenDialog(mainWindow, {
         title: "Import Zeno theme skin",
         properties: ["openDirectory"],
       });
       if (result.canceled || !result.filePaths[0]) return undefined;
       return requireThemeLibrary().importDirectory(result.filePaths[0]);
     });
-    ipcMain.handle("zeno:themes:export-pick", async (_event, id: unknown) => {
+    handleIpc("zeno:themes:export-pick", async (_event, id: unknown) => {
       if (!mainWindow) return {};
-      const result = await dialog.showOpenDialog(mainWindow, {
+      const result = await showSingleFlightOpenDialog(mainWindow, {
         title: "Export Zeno theme skin",
         properties: ["openDirectory", "createDirectory"],
       });
@@ -4954,9 +4963,9 @@ void app
       void resolveGlobalSdkCached(true).catch(() => undefined);
       return result;
     };
-    ipcMain.handle("zeno:pi:ensure", () => runDetectPiCli());
-    ipcMain.handle("zeno:runtimes:get-status", () => getActiveBundledRuntimeStatus());
-    ipcMain.handle("zeno:runtimes:set-prefs", (_event, raw: unknown) => {
+    handleIpc("zeno:pi:ensure", () => runDetectPiCli());
+    handleIpc("zeno:runtimes:get-status", () => getActiveBundledRuntimeStatus());
+    handleIpc("zeno:runtimes:set-prefs", (_event, raw: unknown) => {
       const next = normalizeBundledRuntimePrefs(raw);
       const prefs = loadDesktopPrefs();
       saveDesktopPrefs({
@@ -4971,8 +4980,8 @@ void app
       applyManagedRuntimeToProcessEnv(process.env);
       return getActiveBundledRuntimeStatus();
     });
-    ipcMain.handle("zeno:pi-sdk:get-status", () => collectPiSdkStatus());
-    ipcMain.handle(
+    handleIpc("zeno:pi-sdk:get-status", () => collectPiSdkStatus());
+    handleIpc(
       "zeno:pi-sdk:set-source",
       async (_event, source: unknown, options?: { force?: boolean }) => {
         const next = normalizePiSdkSource(source);
@@ -5023,7 +5032,7 @@ void app
         return collectPiSdkStatus();
       },
     );
-    ipcMain.handle("zeno:pi-sdk:list-config-files", async () => {
+    handleIpc("zeno:pi-sdk:list-config-files", async () => {
       let agentDir = defaultAgentDir();
       try {
         const snap = await supervisor?.snapshot();
@@ -5033,7 +5042,7 @@ void app
       }
       return listPiConfigFiles(agentDir);
     });
-    ipcMain.handle("zeno:pi-sdk:reveal-config", async (_event, id: unknown) => {
+    handleIpc("zeno:pi-sdk:reveal-config", async (_event, id: unknown) => {
       if (typeof id !== "string" || !id.trim()) throw new Error("Invalid config id");
       let agentDir = defaultAgentDir();
       try {
@@ -5047,7 +5056,7 @@ void app
       if (!entry.exists) throw new Error(`Config path does not exist: ${entry.path}`);
       shell.showItemInFolder(entry.path);
     });
-    ipcMain.handle("zeno:pi-sdk:open-config", async (_event, id: unknown) => {
+    handleIpc("zeno:pi-sdk:open-config", async (_event, id: unknown) => {
       if (typeof id !== "string" || !id.trim()) throw new Error("Invalid config id");
       let agentDir = defaultAgentDir();
       try {
@@ -5063,8 +5072,8 @@ void app
       const error = await shell.openPath(entry.path);
       if (error) throw new Error(error);
     });
-    ipcMain.handle("zeno:pi-sdk:install-global", () => runInstallGlobalPiCli());
-    ipcMain.handle("zeno:pi-sdk:check-latest", () => collectPiSdkStatus({ forceLatest: true }));
+    handleIpc("zeno:pi-sdk:install-global", () => runInstallGlobalPiCli());
+    handleIpc("zeno:pi-sdk:check-latest", () => collectPiSdkStatus({ forceLatest: true }));
 
     // Only resolve global package when user already prefers global SDK.
     // Default builtin: skip global pi probe entirely at startup.
@@ -5085,34 +5094,34 @@ void app
       },
     });
 
-    ipcMain.handle(
+    handleIpc(
       "zeno:host:start",
       (_event, options?: { cwd?: string; sessionFile?: string; resumeRecent?: boolean }) =>
         supervisor?.start(options),
     );
-    ipcMain.handle("zeno:host:snapshot", () => supervisor?.snapshot());
-    ipcMain.handle("zeno:host:stop", () => {
+    handleIpc("zeno:host:snapshot", () => supervisor?.snapshot());
+    handleIpc("zeno:host:stop", () => {
       piTuiController?.disposeAll();
       piTuiGuard.release();
       return supervisor?.stop();
     });
-    ipcMain.handle("zeno:workspace:get-cwd", () => supervisor?.getWorkspaceCwd());
-    ipcMain.handle("zeno:workspace:list-recent", () => supervisor?.listRecentWorkspaces());
-    ipcMain.handle(
+    handleIpc("zeno:workspace:get-cwd", () => supervisor?.getWorkspaceCwd());
+    handleIpc("zeno:workspace:list-recent", () => supervisor?.listRecentWorkspaces());
+    handleIpc(
       "zeno:workspace:open-path",
       (_event, cwd: string, options?: { resumeRecent?: boolean }) =>
         supervisor?.openWorkspace(cwd, options),
     );
-    ipcMain.handle("zeno:workspace:remove-recent", (_event, cwd: string) =>
+    handleIpc("zeno:workspace:remove-recent", (_event, cwd: string) =>
       supervisor?.removeRecentWorkspace(cwd),
     );
-    ipcMain.handle("zeno:workspace:clear-active", () => supervisor?.clearActiveWorkspace());
-    ipcMain.handle("zeno:workspace:get-git-context", (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:clear-active", () => supervisor?.clearActiveWorkspace());
+    handleIpc("zeno:workspace:get-git-context", (_event, cwd?: string) => {
       const path =
         typeof cwd === "string" && cwd.trim() ? cwd : (supervisor?.getWorkspaceCwd() ?? undefined);
       return readGitContext(path);
     });
-    ipcMain.handle("zeno:workspace:list-git-branches", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:list-git-branches", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       try {
         return await listGitBranches(path);
@@ -5120,26 +5129,26 @@ void app
         return [] as GitBranchInfo[];
       }
     });
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:checkout-git-branch",
       async (_event, branch: string, cwd?: string) => {
         const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
         return checkoutGitBranch(path, branch);
       },
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:create-git-branch",
       async (_event, branch: string, options?: { checkout?: boolean; cwd?: string }) => {
         const path = resolveWorkspaceCwd(options?.cwd, supervisor?.getWorkspaceCwd());
         return createGitBranch(path, branch, options?.checkout !== false);
       },
     );
-    ipcMain.handle("zeno:workspace:list-git-worktrees", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:list-git-worktrees", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return listGitWorktrees(path);
     });
-    ipcMain.handle("zeno:workspace:list-managed-worktrees", async () => listAllManagedWorktrees());
-    ipcMain.handle(
+    handleIpc("zeno:workspace:list-managed-worktrees", async () => listAllManagedWorktrees());
+    handleIpc(
       "zeno:workspace:create-git-worktree",
       async (
         _event,
@@ -5155,26 +5164,26 @@ void app
         return createGitWorktree(path, options);
       },
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:remove-git-worktree",
       async (_event, worktreePath: string, cwd?: string) => {
         return removeGitWorktree(worktreePath, cwd);
       },
     );
-    ipcMain.handle("zeno:workspace:get-worktree-prefs", (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:get-worktree-prefs", (_event, cwd?: string) => {
       const path =
         typeof cwd === "string" && cwd.trim() ? cwd : (supervisor?.getWorkspaceCwd() ?? undefined);
       return getWorktreePrefsView(path);
     });
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:set-worktree-prefs",
       (
         _event,
         patch: { rootConfigured?: string; autoDelete?: boolean; autoDeleteLimit?: number },
       ) => setWorktreePrefs(patch ?? {}),
     );
-    ipcMain.handle("zeno:workspace:get-git-prefs", () => getGitPrefs());
-    ipcMain.handle(
+    handleIpc("zeno:workspace:get-git-prefs", () => getGitPrefs());
+    handleIpc(
       "zeno:workspace:set-git-prefs",
       (
         _event,
@@ -5190,16 +5199,16 @@ void app
         },
       ) => setGitPrefs(patch ?? {}),
     );
-    ipcMain.handle("zeno:workspace:reveal-in-folder", (_event, cwd: string) => {
+    handleIpc("zeno:workspace:reveal-in-folder", (_event, cwd: string) => {
       if (typeof cwd === "string" && cwd.trim()) shell.showItemInFolder(cwd);
     });
-    ipcMain.handle("zeno:workspace:open-file", async (event, path: string) => {
+    handleIpc("zeno:workspace:open-file", async (event, path: string) => {
       assertTrustedSender(event);
       if (typeof path !== "string" || !path.trim()) throw new Error("Invalid file path");
       const error = await shell.openPath(path);
       if (error) throw new Error(error);
     });
-    ipcMain.handle("zeno:workspace:open-external", async (event, url: string) => {
+    handleIpc("zeno:workspace:open-external", async (event, url: string) => {
       assertTrustedSender(event);
       if (typeof url !== "string") throw new Error("Invalid external URL");
       const verdict = checkExternalUrl(url);
@@ -5212,50 +5221,50 @@ void app
       }
       await shell.openExternal(url);
     });
-    ipcMain.handle("zeno:workspace:ensure-default", () => ensureDefaultWorkspacePath());
-    ipcMain.handle("zeno:workspace:ensure-conversation", () => ensureConversationWorkspacePath());
-    ipcMain.handle("zeno:workspace:git-status", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:ensure-default", () => ensureDefaultWorkspacePath());
+    handleIpc("zeno:workspace:ensure-conversation", () => ensureConversationWorkspacePath());
+    handleIpc("zeno:workspace:git-status", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return gitStatus(path);
     });
-    ipcMain.handle("zeno:workspace:git-commit", async (_event, message: string, cwd?: string) => {
+    handleIpc("zeno:workspace:git-commit", async (_event, message: string, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return gitCommit(path, message);
     });
-    ipcMain.handle("zeno:workspace:git-pull", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:git-pull", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return gitPull(path);
     });
-    ipcMain.handle("zeno:workspace:git-push", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:git-push", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return gitPush(path);
     });
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:git-commit-and-push",
       async (_event, message: string, cwd?: string) => {
         const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
         return gitCommitAndPush(path, message);
       },
     );
-    ipcMain.handle("zeno:workspace:git-generate-commit-message", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:git-generate-commit-message", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return generateCommitMessage(path);
     });
-    ipcMain.handle("zeno:workspace:open-create-pr", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:open-create-pr", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return openCreatePullRequest(path);
     });
-    ipcMain.handle("zeno:workspace:list-open-targets", async (_event, cwd?: string) => {
+    handleIpc("zeno:workspace:list-open-targets", async (_event, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return listOpenTargets(path);
     });
-    ipcMain.handle("zeno:workspace:open-in-app", async (_event, appId: string, cwd?: string) => {
+    handleIpc("zeno:workspace:open-in-app", async (_event, appId: string, cwd?: string) => {
       const path = resolveWorkspaceCwd(cwd, supervisor?.getWorkspaceCwd());
       return openInApp(appId, path);
     });
-    ipcMain.handle("zeno:workspace:pick-folder", async () => {
+    handleIpc("zeno:workspace:pick-folder", async () => {
       if (!mainWindow) return undefined;
-      const result = await dialog.showOpenDialog(mainWindow, {
+      const result = await showSingleFlightOpenDialog(mainWindow, {
         properties: ["openDirectory", "createDirectory"],
       });
       if (result.canceled || !result.filePaths[0]) return undefined;
@@ -5264,7 +5273,7 @@ void app
     // Windows/Linux: Electron cannot open a dialog that is both a file picker and a
     // directory picker. Combining openFile+openDirectory forces directory-only UI, so
     // users could not select files. Callers pass mode explicitly.
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:pick-attachments",
       async (_event, options?: { mode?: "files" | "folders" }) => {
         if (!mainWindow) return [];
@@ -5273,7 +5282,7 @@ void app
           mode === "folders"
             ? ["openDirectory", "multiSelections"]
             : ["openFile", "multiSelections"];
-        const result = await dialog.showOpenDialog(mainWindow, {
+        const result = await showSingleFlightOpenDialog(mainWindow, {
           properties,
           // Keep the dialog on top of our frameless/custom window on Windows.
           ...(process.platform === "win32"
@@ -5283,7 +5292,7 @@ void app
         return result.canceled ? [] : result.filePaths;
       },
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:search-paths",
       async (_event, query?: string, options?: { cwd?: string; limit?: number }) => {
         const fromOpts =
@@ -5297,7 +5306,7 @@ void app
         );
       },
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:workspace:save-clipboard-image",
       async (_event, options?: { bytes?: number[]; ext?: string }) => {
         const dir = join(app.getPath("temp"), "zeno-attachments");
@@ -5324,7 +5333,7 @@ void app
       },
     );
     /** Local image → small data-URL thumbnail for AttachmentMedia variant="image". */
-    ipcMain.handle("zeno:workspace:read-attachment-preview", async (event, filePath?: string) => {
+    handleIpc("zeno:workspace:read-attachment-preview", async (event, filePath?: string) => {
       assertTrustedSender(event);
       if (typeof filePath !== "string" || !filePath.trim()) return undefined;
       const abs = resolve(filePath);
@@ -5382,57 +5391,53 @@ void app
         return undefined;
       }
     });
-    ipcMain.handle("zeno:trust:get", () => supervisor?.getTrust());
-    ipcMain.handle("zeno:trust:set", (_event, trusted: boolean) => supervisor?.setTrust(trusted));
-    ipcMain.handle("zeno:models:list", () => supervisor?.listModels());
-    ipcMain.handle("zeno:models:set", (_event, provider: string, id: string) =>
+    handleIpc("zeno:trust:get", () => supervisor?.getTrust());
+    handleIpc("zeno:trust:set", (_event, trusted: boolean) => supervisor?.setTrust(trusted));
+    handleIpc("zeno:models:list", () => supervisor?.listModels());
+    handleIpc("zeno:models:set", (_event, provider: string, id: string) =>
       supervisor?.setModel(provider, id),
     );
-    ipcMain.handle("zeno:models:get-config", () => supervisor?.getModelsJsonConfig());
-    ipcMain.handle("zeno:models:upsert-custom", (_event, input: UpsertCustomProviderInput) =>
+    handleIpc("zeno:models:get-config", () => supervisor?.getModelsJsonConfig());
+    handleIpc("zeno:models:upsert-custom", (_event, input: UpsertCustomProviderInput) =>
       supervisor?.upsertCustomProvider(input),
     );
-    ipcMain.handle("zeno:models:remove-custom", (_event, provider: string) =>
+    handleIpc("zeno:models:remove-custom", (_event, provider: string) =>
       supervisor?.removeCustomProvider(provider),
     );
-    ipcMain.handle("zeno:models:remove-custom-model", (_event, provider: string, modelId: string) =>
+    handleIpc("zeno:models:remove-custom-model", (_event, provider: string, modelId: string) =>
       supervisor?.removeCustomModel(provider, modelId),
     );
-    ipcMain.handle("zeno:models:open-config", () => supervisor?.openModelsJson());
-    ipcMain.handle("zeno:models:reveal-config", () => supervisor?.revealModelsJson());
-    ipcMain.handle("zeno:models:fetch-list", (_event, input: FetchModelListInput) =>
+    handleIpc("zeno:models:open-config", () => supervisor?.openModelsJson());
+    handleIpc("zeno:models:reveal-config", () => supervisor?.revealModelsJson());
+    handleIpc("zeno:models:fetch-list", (_event, input: FetchModelListInput) =>
       fetchCustomModelList(input),
     );
-    ipcMain.handle("zeno:thinking:set", (_event, level: string) =>
-      supervisor?.setThinkingLevel(level),
-    );
-    ipcMain.handle("zeno:service-tier:set", (_event, tier: string) =>
-      supervisor?.setServiceTier(tier),
-    );
-    ipcMain.handle("zeno:providers:list", () => supervisor?.listProviders());
-    ipcMain.handle("zeno:providers:usage", () => supervisor?.listProviderUsage());
-    ipcMain.handle("zeno:providers:set-api-key", (_event, provider: string, apiKey: string) =>
+    handleIpc("zeno:thinking:set", (_event, level: string) => supervisor?.setThinkingLevel(level));
+    handleIpc("zeno:service-tier:set", (_event, tier: string) => supervisor?.setServiceTier(tier));
+    handleIpc("zeno:providers:list", () => supervisor?.listProviders());
+    handleIpc("zeno:providers:usage", () => supervisor?.listProviderUsage());
+    handleIpc("zeno:providers:set-api-key", (_event, provider: string, apiKey: string) =>
       supervisor?.setProviderApiKey(provider, apiKey),
     );
-    ipcMain.handle("zeno:providers:clear-auth", (_event, provider: string) =>
+    handleIpc("zeno:providers:clear-auth", (_event, provider: string) =>
       supervisor?.clearProviderAuth(provider),
     );
-    ipcMain.handle("zeno:providers:oauth-start", (_event, provider: string, operationId?: string) =>
+    handleIpc("zeno:providers:oauth-start", (_event, provider: string, operationId?: string) =>
       supervisor?.startProviderOAuth(provider, operationId),
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:providers:oauth-respond",
       (_event, operationId: string, promptId: string, value?: string, cancelled?: boolean) =>
         supervisor?.respondProviderOAuth(operationId, promptId, value, cancelled),
     );
-    ipcMain.handle("zeno:providers:oauth-cancel", (_event, operationId: string) =>
+    handleIpc("zeno:providers:oauth-cancel", (_event, operationId: string) =>
       supervisor?.cancelProviderOAuth(operationId),
     );
-    ipcMain.handle("zeno:settings:get", () => supervisor?.getPiSettings());
-    ipcMain.handle("zeno:settings:patch", (_event, patch: PiSettingsPatch) =>
+    handleIpc("zeno:settings:get", () => supervisor?.getPiSettings());
+    handleIpc("zeno:settings:patch", (_event, patch: PiSettingsPatch) =>
       supervisor?.patchPiSettings(patch),
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:agent:prompt",
       async (
         _event,
@@ -5455,7 +5460,7 @@ void app
     );
 
     // ── Embedded pi TUI (real PTY; contentMode terminal) ─────────────────────
-    ipcMain.handle(
+    handleIpc(
       "zeno:terminal:open",
       async (
         event,
@@ -5507,15 +5512,15 @@ void app
         }
       },
     );
-    ipcMain.handle("zeno:terminal:write", async (_event, data: string) => {
+    handleIpc("zeno:terminal:write", async (_event, data: string) => {
       const controller = await getPiTuiController();
       controller.write(typeof data === "string" ? data : String(data ?? ""));
     });
-    ipcMain.handle("zeno:terminal:resize", async (_event, cols: number, rows: number) => {
+    handleIpc("zeno:terminal:resize", async (_event, cols: number, rows: number) => {
       const controller = await getPiTuiController();
       controller.resize(Number(cols) || 80, Number(rows) || 24);
     });
-    ipcMain.handle("zeno:terminal:suspend", async () => {
+    handleIpc("zeno:terminal:suspend", async () => {
       if (!piTuiController?.isAlive()) {
         piTuiGuard.release();
         return {};
@@ -5525,7 +5530,7 @@ void app
       piTuiGuard.release();
       return sessionFile ? { sessionFile } : {};
     });
-    ipcMain.handle("zeno:terminal:dispose", async () => {
+    handleIpc("zeno:terminal:dispose", async () => {
       if (!piTuiController) {
         piTuiGuard.release();
         return {};
@@ -5534,7 +5539,7 @@ void app
       piTuiGuard.release();
       return sessionFile ? { sessionFile } : {};
     });
-    ipcMain.handle("zeno:terminal:status", async () => {
+    handleIpc("zeno:terminal:status", async () => {
       if (!piTuiController) {
         return { open: false, parkedSessionFiles: [], sessionCount: 0 };
       }
@@ -5548,10 +5553,10 @@ void app
         sessionCount: status.parkedSessionFiles.length + (status.live ? 1 : 0),
       };
     });
-    ipcMain.handle("zeno:agent:queue-clear", () => supervisor?.clearQueue());
-    ipcMain.handle("zeno:agent:abort", () => supervisor?.abort());
-    ipcMain.handle("zeno:session:list", () => supervisor?.listSessions());
-    ipcMain.handle("zeno:session:list-for-cwd", async (_event, cwd: string) => {
+    handleIpc("zeno:agent:queue-clear", () => supervisor?.clearQueue());
+    handleIpc("zeno:agent:abort", () => supervisor?.abort());
+    handleIpc("zeno:session:list", () => supervisor?.listSessions());
+    handleIpc("zeno:session:list-for-cwd", async (_event, cwd: string) => {
       if (typeof cwd !== "string" || !cwd.trim()) return [];
       const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
       const requested = norm(cwd);
@@ -5582,129 +5587,124 @@ void app
       const { listProjectSessions } = await import("@zeno/agent-runtime");
       return listProjectSessions(cwd);
     });
-    ipcMain.handle("zeno:session:new", () => supervisor?.newSession());
-    ipcMain.handle("zeno:session:create-blank", () => supervisor?.createBlankConversation());
-    ipcMain.handle("zeno:session:switch", (_event, sessionPath: string) =>
+    handleIpc("zeno:session:new", () => supervisor?.newSession());
+    handleIpc("zeno:session:create-blank", () => supervisor?.createBlankConversation());
+    handleIpc("zeno:session:switch", (_event, sessionPath: string) =>
       supervisor?.switchSession(sessionPath),
     );
-    ipcMain.handle("zeno:session:fork", (_event, entryId?: string) =>
-      supervisor?.forkSession(entryId),
-    );
-    ipcMain.handle("zeno:session:tree", () => supervisor?.sessionTree());
-    ipcMain.handle(
+    handleIpc("zeno:session:fork", (_event, entryId?: string) => supervisor?.forkSession(entryId));
+    handleIpc("zeno:session:tree", () => supervisor?.sessionTree());
+    handleIpc(
       "zeno:session:navigate-tree",
       (_event, targetId: string, options?: { summarize?: boolean; customInstructions?: string }) =>
         supervisor?.navigateSessionTree(targetId, options),
     );
-    ipcMain.handle("zeno:session:compact", (_event, instructions?: string) =>
+    handleIpc("zeno:session:compact", (_event, instructions?: string) =>
       supervisor?.compactSession(instructions),
     );
-    ipcMain.handle("zeno:session:set-name", (_event, name: string) =>
-      supervisor?.setSessionName(name),
-    );
-    ipcMain.handle("zeno:session:clone", () => supervisor?.cloneSession());
-    ipcMain.handle("zeno:session:info", () => supervisor?.sessionInfo());
+    handleIpc("zeno:session:set-name", (_event, name: string) => supervisor?.setSessionName(name));
+    handleIpc("zeno:session:clone", () => supervisor?.cloneSession());
+    handleIpc("zeno:session:info", () => supervisor?.sessionInfo());
     /**
      * The one handler that deletes user data. It trusts nothing the renderer sends: the
      * sender is checked, and the path must resolve to a session file inside the agent's
      * sessions directory (see session-files.ts — that module carries the whole rule).
      */
-    ipcMain.handle("zeno:session:delete-file", (event, sessionPath: string) => {
+    handleIpc("zeno:session:delete-file", (event, sessionPath: string) => {
       assertTrustedSender(event);
       deleteSessionFile(sessionPath, sessionsRootDir(defaultAgentDir()));
     });
-    ipcMain.handle("zeno:session:export", (_event, format: "html" | "jsonl", outputPath?: string) =>
+    handleIpc("zeno:session:export", (_event, format: "html" | "jsonl", outputPath?: string) =>
       supervisor?.exportSession(format, outputPath),
     );
-    ipcMain.handle("zeno:session:export-pick", (_event, format: "html" | "jsonl") =>
+    handleIpc("zeno:session:export-pick", (_event, format: "html" | "jsonl") =>
       supervisor?.exportSessionPick(format),
     );
-    ipcMain.handle("zeno:session:import", (_event, inputPath: string) =>
+    handleIpc("zeno:session:import", (_event, inputPath: string) =>
       supervisor?.importSession(inputPath),
     );
-    ipcMain.handle("zeno:session:import-pick", () => supervisor?.importSessionPick());
-    ipcMain.handle(
+    handleIpc("zeno:session:import-pick", () => supervisor?.importSessionPick());
+    handleIpc(
       "zeno:session:bash",
       (event, command: string, options?: { excludeFromContext?: boolean }) => {
         assertTrustedSender(event);
         return supervisor?.sessionBash(command, options);
       },
     );
-    ipcMain.handle("zeno:session:copy-last", () => supervisor?.copyLastAssistant());
-    ipcMain.handle("zeno:session:share", () => supervisor?.shareSession());
-    ipcMain.handle("zeno:runtime:reload", () => supervisor?.reloadRuntime());
-    ipcMain.handle("zeno:models:list-scoped", () => supervisor?.listScopedModels());
-    ipcMain.handle("zeno:models:refresh-catalog", () => supervisor?.refreshModelCatalog());
-    ipcMain.handle("zeno:packages:list", () => supervisor?.listPackages());
-    ipcMain.handle(
+    handleIpc("zeno:session:copy-last", () => supervisor?.copyLastAssistant());
+    handleIpc("zeno:session:share", () => supervisor?.shareSession());
+    handleIpc("zeno:runtime:reload", () => supervisor?.reloadRuntime());
+    handleIpc("zeno:models:list-scoped", () => supervisor?.listScopedModels());
+    handleIpc("zeno:models:refresh-catalog", () => supervisor?.refreshModelCatalog());
+    handleIpc("zeno:packages:list", () => supervisor?.listPackages());
+    handleIpc(
       "zeno:packages:install",
       (event, source: string, scope: "global" | "project", options?: { temporary?: boolean }) => {
         assertTrustedSender(event);
         return supervisor?.installPackage(source, scope, options);
       },
     );
-    ipcMain.handle(
+    handleIpc(
       "zeno:packages:set-enabled",
       (_event, source: string, scope: "global" | "project", enabled: boolean) =>
         supervisor?.setPackageEnabled(source, scope, enabled),
     );
-    ipcMain.handle("zeno:packages:remove", (event, source: string, scope: "global" | "project") => {
+    handleIpc("zeno:packages:remove", (event, source: string, scope: "global" | "project") => {
       assertTrustedSender(event);
       return supervisor?.removePackage(source, scope);
     });
-    ipcMain.handle("zeno:packages:update", (event, source?: string) => {
+    handleIpc("zeno:packages:update", (event, source?: string) => {
       assertTrustedSender(event);
       return supervisor?.updatePackage(source);
     });
-    ipcMain.handle("zeno:packages:check-updates", () => supervisor?.checkPackageUpdates());
-    ipcMain.handle(
+    handleIpc("zeno:packages:check-updates", () => supervisor?.checkPackageUpdates());
+    handleIpc(
       "zeno:packages:search-catalog",
       (_event, query?: string, size?: number, from?: number) =>
         searchPiPackageCatalog({ query, size, from }),
     );
-    ipcMain.handle("zeno:resources:list", () => supervisor?.listResources());
+    handleIpc("zeno:resources:list", () => supervisor?.listResources());
 
     // MCP server management — read/write mcp.json in the pi agent dir
-    ipcMain.handle("zeno:mcp:get-config", () => readMcpConfig(defaultAgentDir()));
+    handleIpc("zeno:mcp:get-config", () => readMcpConfig(defaultAgentDir()));
 
-    ipcMain.handle("zeno:mcp:install-server", async (event, name: string, packageName: string) => {
+    handleIpc("zeno:mcp:install-server", async (event, name: string, packageName: string) => {
       assertTrustedSender(event);
       await installMcpServer(defaultAgentDir(), name, packageName);
     });
 
-    ipcMain.handle("zeno:mcp:remove-server", async (event, name: string) => {
+    handleIpc("zeno:mcp:remove-server", async (event, name: string) => {
       assertTrustedSender(event);
       removeMcpServer(defaultAgentDir(), name);
     });
 
-    ipcMain.handle("zeno:mcp:set-enabled", async (_event, name: string, enabled: boolean) => {
+    handleIpc("zeno:mcp:set-enabled", async (_event, name: string, enabled: boolean) => {
       setMcpServerEnabled(defaultAgentDir(), name, enabled);
     });
 
-    ipcMain.handle("zeno:mcp:update-server", async (event, name: string) => {
+    handleIpc("zeno:mcp:update-server", async (event, name: string) => {
       assertTrustedSender(event);
       await updateMcpServer(defaultAgentDir(), name);
     });
 
-    ipcMain.handle("zeno:mcp:get-path", () => join(defaultAgentDir(), "mcp.json"));
+    handleIpc("zeno:mcp:get-path", () => join(defaultAgentDir(), "mcp.json"));
 
-    ipcMain.handle(
-      "zeno:mcp:search-catalog",
-      (_event, query?: string, size?: number, from?: number) => searchMcpCatalog(query, size, from),
+    handleIpc("zeno:mcp:search-catalog", (_event, query?: string, size?: number, from?: number) =>
+      searchMcpCatalog(query, size, from),
     );
 
-    ipcMain.handle("zeno:extension-ui:respond", (_event, response: ExtensionUiResponse) =>
+    handleIpc("zeno:extension-ui:respond", (_event, response: ExtensionUiResponse) =>
       supervisor?.extensionUiRespond(response),
     );
     // 测试后门：仅开发构建暴露，生产打包不注册。
     if (!app.isPackaged) {
-      ipcMain.handle("zeno:test:crash-host", () => supervisor?.crashHost());
+      handleIpc("zeno:test:crash-host", () => supervisor?.crashHost());
     }
 
-    ipcMain.handle("zeno:notifications:show", (_event, payload: ShowOsNotificationPayload) =>
+    handleIpc("zeno:notifications:show", (_event, payload: ShowOsNotificationPayload) =>
       showOsNotification(payload ?? { title: "" }),
     );
-    ipcMain.handle("zeno:notifications:open-system-settings", () => {
+    handleIpc("zeno:notifications:open-system-settings", () => {
       openSystemNotificationSettings();
     });
 

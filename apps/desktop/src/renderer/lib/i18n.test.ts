@@ -133,6 +133,13 @@ describe("context menu labels", () => {
     expect(t("en", "terminal.context.paste")).toBe("Paste");
     expect(t("en", "terminal.context.selectAll")).toBe("Select all");
   });
+
+  it("labels the render error boundary", () => {
+    expect(t("zh", "appError.renderCrashTitle")).toBe("这个界面遇到了错误");
+    expect(t("en", "appError.renderCrashTitle")).toBe("This view hit an error");
+    expect(t("zh", "appError.retry")).toBe("重试");
+    expect(t("en", "appError.retry")).toBe("Retry");
+  });
 });
 
 describe("i18n key sync", () => {

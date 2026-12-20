@@ -1433,4 +1433,8 @@ export const en = {
   "pet.bubble.progressDone": "Completed",
   "slash.pet": "Pet",
   "slash.petDesc": "Show or hide the desktop pet",
+  "appError.renderCrashTitle": "This view hit an error",
+  "appError.renderCrashDescription":
+    "The rest of the app is still running. Retry, or switch away and come back.",
+  "appError.retry": "Retry",
 } as const;

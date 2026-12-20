@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Zeno 是 [pi](https://pi.dev) 编程 agent 的桌面外壳：一个 Codex 风格的界面，把配置、包、会话和工具都保留在原生 pi 侧（`~/.pi/agent`）。
+Zeno — Your Personal AI Development Team。你只需描述一个开发目标，Zeno 的 Manager 就会制定计划、拆分任务、分配并在独立工作区并行运行 AI 编程 Agent，通过测试与独立 Reviewer 验证结果，再把审查后的变更交给你审批。基于 [pi](https://pi.dev) 编程 agent 构建，配置、包、会话和工具都保留在原生 pi 侧（`~/.pi/agent`）。
 
 ## 截图
 

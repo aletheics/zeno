@@ -27,6 +27,7 @@ import { Composer } from "./components/Composer.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
 import { McpServersSection } from "./components/McpServersSection.tsx";
 import { ErrorDialog } from "./components/ErrorDialog.tsx";
+import { RecoverableRenderErrorBoundary } from "./components/RecoverableRenderErrorBoundary.tsx";
 import { unwrapRemoteIpcError } from "../shared/ipc-error.ts";
 import { ExtensionUiChrome } from "./components/ExtensionUiChrome.tsx";
 import { ExtensionUiHost } from "./components/ExtensionUiHost.tsx";
@@ -4525,10 +4526,24 @@ function ResourcesPage(props: {
   );
 }
 
+function AppRoot() {
+  const locale = useShellStore((s) => s.locale);
+  return (
+    <RecoverableRenderErrorBoundary
+      boundaryId="app.root"
+      title={t(locale, "appError.renderCrashTitle")}
+      description={t(locale, "appError.renderCrashDescription")}
+      retryLabel={t(locale, "appError.retry")}
+    >
+      <App />
+    </RecoverableRenderErrorBoundary>
+  );
+}
+
 const root = document.querySelector("#root");
 if (!root) throw new Error("Renderer root element is missing");
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <AppRoot />
   </StrictMode>,
 );

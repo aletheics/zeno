@@ -1,4 +1,6 @@
-export const IPC_PROTOCOL_VERSION = 1 as const;
+export const IPC_PROTOCOL_VERSION = 2 as const;
+
+export * from "./orchestrator.ts";
 
 export interface ResourceCounts {
   extensions: number;
@@ -1107,6 +1109,20 @@ export type HostCommand =
       protocolVersion: typeof IPC_PROTOCOL_VERSION;
       type: "host.snapshot" | "host.shutdown" | "agent.abort" | "test.sequenceGap";
       requestId: string;
+    }
+  | {
+      /**
+       * Reply from main to an `orchestrator.toolRequest` emitted by the host.
+       * Manager/Planner sessions call main-owned orchestrator tools through this
+       * round-trip; the authority for task state stays in main.
+       */
+      protocolVersion: typeof IPC_PROTOCOL_VERSION;
+      type: "orchestrator.toolResult";
+      requestId: string;
+      toolRequestId: string;
+      ok: boolean;
+      value?: unknown;
+      error?: string;
     };
 
 export type HostEvent =
@@ -1315,6 +1331,14 @@ export type HostEvent =
       type: "util.text";
       requestId?: string;
       text: string;
+    }
+  | {
+      protocolVersion: typeof IPC_PROTOCOL_VERSION;
+      type: "orchestrator.toolRequest";
+      runtimeId: string;
+      toolRequestId: string;
+      toolName: string;
+      args: unknown;
     };
 
 /** Progress events while ensuring the global `pi` CLI is present. */
@@ -2775,6 +2799,13 @@ export function isHostCommand(value: unknown): value is HostCommand {
       (value.imagePaths === undefined || isStringArray(value.imagePaths))
     );
   }
+  if (value.type === "orchestrator.toolResult") {
+    return (
+      typeof value.toolRequestId === "string" &&
+      typeof value.ok === "boolean" &&
+      (value.error === undefined || typeof value.error === "string")
+    );
+  }
   if (value.type === "util.complete-text") {
     return (
       typeof value.prompt === "string" &&
@@ -3003,6 +3034,12 @@ export function isHostEvent(value: unknown): value is HostEvent {
         isExtensionUiMethod(value.method) &&
         value.args !== undefined &&
         (value.timeoutMs === undefined || typeof value.timeoutMs === "number")
+      );
+    case "orchestrator.toolRequest":
+      return (
+        typeof value.runtimeId === "string" &&
+        typeof value.toolRequestId === "string" &&
+        typeof value.toolName === "string"
       );
     case "test.photonResult":
       return (

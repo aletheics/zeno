@@ -2,7 +2,7 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Zeno is a desktop shell for the [pi](https://pi.dev) coding agent: a Codex-style UI that keeps configuration, packages, sessions, and tools on the native pi side (`~/.pi/agent`).
+Zeno — Your Personal AI Development Team. Describe a development goal and Zeno's Manager plans it, splits it into tasks, assigns and runs AI coding agents in parallel workspaces, verifies the result with tests and an independent Reviewer, and delivers reviewed changes for your approval. Built on the [pi](https://pi.dev) coding agent, with configuration, packages, sessions, and tools kept on the native pi side (`~/.pi/agent`).
 
 ## Screenshots
 

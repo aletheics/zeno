@@ -1403,4 +1403,7 @@ export const zh = {
   "pet.bubble.progressDone": "已完成",
   "slash.pet": "宠物",
   "slash.petDesc": "显示或隐藏桌面宠物",
+  "appError.renderCrashTitle": "这个界面遇到了错误",
+  "appError.renderCrashDescription": "其余部分仍在运行，可以重试，或切换后再回来。",
+  "appError.retry": "重试",
 } as const;

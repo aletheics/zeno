@@ -19,6 +19,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { ProviderOAuthCoordinator, type OAuthModelRuntime } from "./provider-oauth.ts";
+import { limitRuntimeEvent } from "./event-limits.ts";
 
 interface ElectronParentPort {
   postMessage(message: unknown): void;
@@ -356,7 +357,7 @@ function bindRuntimeEvents(runtimeHandle: ZenoRuntimeHandle): void {
       type: "runtime.event",
       runtimeId: runtimeHandle.runtimeId,
       sequence: ++sequence,
-      event: projected,
+      event: limitRuntimeEvent(projected),
     });
   });
 }
@@ -1143,6 +1144,11 @@ async function handleCommand(command: HostCommand): Promise<void> {
           requestId: command.requestId,
         });
         break;
+      }
+      case "orchestrator.toolResult": {
+        // Proxied orchestrator tools are registered in Phase 3; a result with no
+        // pending request is a protocol error, not silently ignored.
+        throw new Error(`Unexpected orchestrator tool result: ${command.toolRequestId}`);
       }
     }
   } catch (error) {
