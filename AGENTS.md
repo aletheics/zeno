@@ -8,7 +8,6 @@
    - [i18n.md](docs/llm-wiki/i18n.md) —— 所有 UI 文案走 `t()`，`zh` 为键源，不得硬编码
    - [dialogs.md](docs/llm-wiki/dialogs.md) —— 禁止 `window.confirm/alert/prompt`，统一用 `ConfirmDialog` / `ErrorDialog`
    - [release.md](docs/llm-wiki/release.md) —— 发版手顺（tag 驱动版本、CHANGELOG、发布资产）
-   - [architecture.md](docs/llm-wiki/architecture.md) —— 桌面进程与领域模块职责
 
 ## 架构不变量（不可破坏）
 
