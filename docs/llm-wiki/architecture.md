@@ -11,6 +11,7 @@ React Renderer → Preload API → Electron Main → utilityProcess Agent Host �
 - `apps/desktop/src/renderer/` 承载 React 界面、交互和桌面状态。
 - `apps/desktop/src/preload/index.ts` 组合 `preload/api/` 中的领域 API，并将类型化接口暴露为 `window.zeno`。领域桥接负责 IPC 调用和事件订阅。
 - `apps/desktop/src/main/` 管理桌面生命周期、窗口、持久化偏好与 Agent Host 进程。
+- `main/desktop-prefs.ts` 负责桌面偏好的读取、写入、规范化和工作区路径记录。
 - `apps/desktop/src/agent-host/` 接收主进程命令，通过 `@zeno/agent-runtime` 调用公开的 pi SDK，并返回事件。
 - `packages/contracts/` 定义跨进程协议和桌面 API，`packages/agent-runtime/` 封装 pi 运行时行为。
 
